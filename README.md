@@ -17,8 +17,8 @@ These scripts illustrate how to set up the models, define key hyperparameters, a
 ## 📦 Repository Structure
 
 - `SEP/`: SEPool-ICE implementation and example setup.
-- `diffpool/`: DiffPool and DiffPool-det implementation and example setup.
-- Other folders: Contain model code, datasets, and utility functions.
+- `diffpool/`: DiffPool-ICE and DiffPool-det-ICE implementation and example setup.
+- `eigenpool/`: EigenPool-ICE implementation and example setup. Due to the difficulty of reproducing results, this experiment is not included in the paper.
 
 ## 📋 Citation
 
