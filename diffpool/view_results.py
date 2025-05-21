@@ -14,7 +14,6 @@ import numpy as np
 # with open("NCI1_edgefeatFalse_DSN1_lr0.001_" + "/full_result", 'rb') as f:
 # with open("NCI1_edgefeatTrue_DSNTrue_lr0.001_det_" + "/full_result", 'rb') as f:
 with open("PROTEINS_edgefeatFalse_DSNFalse_lr0.001_det_" + "/full_result", 'rb') as f:
-
     all_results = pickle.load(f)
 
 bests = []
@@ -28,10 +27,4 @@ for result in all_results:
     test_accs.append(test_acc)
 
 print(np.mean(sorted(bests)))
-# print(np.mean(sorted(bests[1:-1])))
-# print(np.mean(sorted(bests)[2:]))
-print(test_accs)
-print(var(test_accs))
 print(np.mean(sorted(test_accs)))
-# print(np.mean(sorted(test_accs[1:-1])))
-# print(np.mean(sorted(test_accs)[2:]))
