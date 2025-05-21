@@ -23,5 +23,4 @@ for result in all_results:
     test_accs.append(test_acc)
 
 print(np.mean(sorted(bests)))
-print(test_accs)
 print(np.mean(sorted(test_accs)))
