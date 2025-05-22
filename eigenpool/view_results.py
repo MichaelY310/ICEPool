@@ -8,8 +8,8 @@ import numpy as np
 # with open("COLLAB_edgefeat0_DSN1_lr0.001_/full_result", 'rb') as f:
 # with open("COLLAB_edgefeat1_DSN1_lr0.001_SVDonly_/full_result", 'rb') as f:
 # with open("COLLAB_edgefeat0_DSN1_lr0.001_/full_result", 'rb') as f:
-# with open("/scr/yuan/eigenpooling-master/ENZYMES_edgefeat0_DSN1_lr0.001_/full_result", 'rb') as f:
-with open("/scr/yuan/eigenpooling-master/ENZYMES_edgefeatTrue_DSNTrue_lr0.001_/full_result", 'rb') as f:
+# with open("ENZYMES_edgefeat0_DSN1_lr0.001_/full_result", 'rb') as f:
+with open("ENZYMES_edgefeatTrue_DSNTrue_lr0.001_/full_result", 'rb') as f:
     all_results = pickle.load(f)
 
 bests = []
