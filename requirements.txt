@@ -1,0 +1,6 @@
+torch==2.6.0
+torch-geometric==2.6.1
+torch-cluster==1.6.3
+scipy==1.15.2
+scikit-learn==1.6.1
+python-louvain==0.16
