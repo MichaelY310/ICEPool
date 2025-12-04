@@ -2,6 +2,8 @@
 
 This repository provides the official implementation of **ICEPool**, a method that enhances graph pooling networks through inter-cluster connectivity modeling.
 
+Paper link: https://arxiv.org/pdf/2510.03987.
+
 ## 🔍 Usage Notes
 
 To understand how to use different models, please refer to the corresponding example scripts. **Note: These `.sh` files are for reference only and are not meant to be executed directly.**
