@@ -1,0 +1,696 @@
+\documentclass{article}
+
+
+% if you need to pass options to natbib, use, e.g.:
+\PassOptionsToPackage{numbers, compress}{natbib}
+% before loading neurips_2025
+
+
+% ready for submission
+% \usepackage{neurips_2025}
+
+% to compile a preprint version, e.g., for submission to arXiv, add add the
+% [preprint] option:
+    \usepackage[preprint]{neurips_2025}
+
+
+% to compile a camera-ready version, add the [final] option, e.g.:
+    % \usepackage[final]{neurips_2025}
+
+
+% to avoid loading the natbib package, add option nonatbib:
+   % \usepackage[nonatbib]{neurips_2025}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+
+\usepackage{amsmath}
+\usepackage[pdftex]{graphicx}
+
+\title{ICEPool: Enhancing Graph Pooling Networks with Inter-cluster Connectivity}
+
+
+% The \author macro works with any number of authors. There are two commands
+% used to separate the names and addresses of multiple authors: \And and \AND.
+%
+% Using \And between authors leaves it to LaTeX to determine where to break the
+% lines. Using \AND forces a line break at that point. So, if LaTeX puts 3 of 4
+% authors names on the first line, and the last on the second line, try using
+% \AND instead of \And before the third author name.
+
+
+\author{%
+  Michael Yang \\
+  Department of Computer Science\\
+  University of California, Santa Barbara\\
+  \texttt{yang335@ucsb.edu} \\
+  % examples of more authors
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \AND
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+  % \And
+  % Coauthor \\
+  % Affiliation \\
+  % Address \\
+  % \texttt{email} \\
+}
+
+\begin{document}
+
+
+\maketitle
+
+
+\begin{abstract}
+  Hierarchical Pooling Models have demonstrated strong performance in classifying graph-structured data. While numerous innovative methods have been proposed to design cluster assignments and coarsening strategies, the relationships between clusters are often overlooked. In this paper, we introduce Inter-cluster Connectivity Enhancement Pooling (ICEPool), a novel hierarchical pooling framework designed to enhance model's understanding of inter-cluster connectivity and ability of preserving the structural integrity in the original graph. ICEPool is compatible with a wide range of pooling-based GNN models. The deployment of ICEPool as an enhancement to existing models effectively combines the strengths of the original model with ICEPool's capability to emphasize the integration of inter-cluster connectivity, resulting in a more comprehensive and robust graph-level representation. Moreover, we make theoretical analysis to ICEPool's ability of graph reconstruction to demonstrate its effectiveness in learning inter-cluster relationship that is overlooked by conventional models. Finally, the experimental results show the compatibility of ICEPool with wide varieties of models and its potential to boost the performance of existing graph neural network architectures.
+\end{abstract}
+
+
+\section{Introduction}
+
+
+Graphs are extensively utilized to represent connections and relationships among objects in the real world, with applications spanning social networks \cite{li2019semi}, academic networks \cite{sun2020pairwise, zhang2019oag}, anomaly detection \cite{akoglu2015graph, noble2003graph}, bioinformatics \cite{dobson2003distinguishing, toivonen2003statistical}, and more. The emergence of Graph Neural Networks (GNNs) has significantly enhanced models' ability to learn from such structured data, enabling state-of-the-art performance in tasks like node classification \cite{hamilton2017inductive, kipf2016semi, zeng2019graphsaint}, link prediction \cite{zhang2018link}, and graph classification \cite{bruna2013spectral, defferrard2016convolutional, duvenaud2015convolutional, errica2019fair, xu2018powerful}. Recent advances have introduced attention mechanisms into graph learning, enabling nodes to selectively aggregate information \cite{velivckovic2017graph, wang2019heterogeneous}. In parallel, graph transformer architectures have emerged to effectively capture long-range dependencies and global structural patterns \cite{yun2019graph, wang2024graph}.
+
+For graph-level tasks such as classification, Hierarchical Pooling Models have emerged as state-of-the-art approaches due to their ability to capture multi-scale structures within graphs. Traditional models like DiffPool \cite{ying2018hierarchical} and MinCutPool \cite{bianchi2020spectral} introduced effective clustering-based coarsening strategies, while more recent methods such as SEPG \cite{wu2022structural} and Cluster-GT \cite{huang2024cluster} further enhance flexibility in graph coarsening by incorporating adaptive mechanisms and structural priors.
+
+However, a crucial limitation remains: existing Hierarchical Pooling Models often overlook the interconnection between clusters \cite{huang2024cluster}. In many real-world applications, such as understanding interactions between communities in social networks \cite{fan2019graph} or pathways in biological systems \cite{dobson2003distinguishing, morris2020tudataset}, the links between high-level graph regions carry essential information. Ignoring such connectivity can degrade the model’s ability to capture the true global structure and lead to loss of performance. In this work, we propose solutions to integrate the overlooked inter-cluster structural information. First, we integrated \textbf{Connection Entropy} into edge-conditioned GNN layers during the message propagation stage to capture connection patterns between clusters. Additionally, we redesign the aggregation process by introducing \textbf{SVDPool}, which captures the global structural patterns instead of restricting the aggregation to isolated clusters. The main contributions of this paper are summarized as follows:
+\begin{itemize}
+    \item To the best of our knowledge, this is the first work to improve hierarchical graph pooling by explicitly modeling and leveraging inter-cluster connectivity.
+    \item We propose methods to re-evaluate the importance of nodes when aggregating the clusters' features and introduce edge features to capture the cluster-level connection patterns.
+    \item We conduct extensive experiments on various datasets and models to demonstrate the performance boost of our methods as well as the superiority over baseline approaches.
+\end{itemize}
+
+
+\section{Related Work}
+\label{related_work}
+
+\subsection{Graph Pooling Layer}
+
+Graph pooling operation is a critical component of Hierarchical Pooling Models, enabling the aggregation of node features and structural information into compact representations. Pooling methods are broadly categorized into node-based and cluster-based strategies:
+
+\textbf{Node-based pooling methods}, such as Top-K pooling \cite{gao2019graph} and SAGPool \cite{lee2019self}, compute importance scores for nodes and select the top-ranking subset. These selected nodes are either directly used for downstream tasks or passed to subsequent GNN layers as a smaller coarsened graph. While computationally efficient, these approaches often ignore connections through removed nodes, leading to loss of global structural information.
+
+\textbf{Cluster-based pooling methods} aim to preserve topological structure more explicitly by grouping nodes into clusters and coarsening the graph accordingly. For example, DiffPool \cite{ying2018hierarchical} uses learnable clustering matrices to coarsen each cluster to a single node as the representation of the corresponding community. MinCutPool \cite{bianchi2020spectral}, hinted by Spectral Clustering, minimizes minCut objective to cluster the nodes according to both the graph topology and node features. SEP-G \cite{wu2022structural} is a deterministic pooling method that leverages structural entropy minimization to determine cluster assignments. The advantage of Cluster-based methods is that it creates a concise representation of the original graph and significantly reduce the computation cost in proceeding GNN layers. 
+
+\subsection{A unified view of hierarchical pooling models}
+\label{traditional_unified_view}
+
+In this subsection we provide a formal, unified mathematical formulation of cluster‐based graph pooling, laying the groundwork for our subsequent analysis and proposed enhancements.
+
+A graph with \(N\) nodes can be represented as \(\mathcal{G} = \{ \mathcal{V}, \mathcal{E} \}\) with node set \(\mathcal{V}=\{v_i\}_{i \le N}\) and edge set \(\mathcal{E}\). Let \(A \in \{0, 1\}^{N \times N}\) be the adjacency matrix and \(X \in \mathbb{R}^{N \times d}\) be the node feature matrix. Given a set of graphs \(\{\mathcal{G}_i \}\) and corresponding labels \(\{y_i\}\), the task of graph classification is to take each \(\mathcal{G}_i\) as input and output the correct label \(y_i\).
+
+Typically, a graph pooling layer divides the original graph into \(K\) clusters. The \(k\)th cluster of size \(N_k\) would have node list \(\Gamma^{(k)}\). Let the sampling operator \(C^{(k)} \in \mathbb{R}^{N \times N_k}\) and the assignment matrix \(S \in \mathbb{R}^{N \times K}\) be defined as
+\begin{equation}
+C^{(k)}[i, j] = 1 \text{ iff } \Gamma^{(k)}[j]=v_i,\quad
+S[i, j] = 1 \text{ iff } v_i \in \Gamma^{(j)}
+\end{equation}
+In this case the node feature matrix of cluster \(k\) is the downsample of the original graph signal: 
+\begin{equation}
+X^{(k)} = C^{(k)T}X
+\end{equation}
+The pooling layer then coarsens each cluster to a single node. The adjacency matrix and graph signal of the coarsened graph are
+\begin{equation}A_{coar} = S^TAS \in \mathbb{R}^{K \times K}\end{equation}
+\begin{equation}X_{coar} = S^TX \in \mathbb{R}^{K \times d}\end{equation}
+These graph features are fed to subsequent GNN layers and serve as a compact representation of the original graph, allowing progressive aggregation of graph structure while reducing computational complexity.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.90\linewidth]{Traditional_Pipeline.pdf}
+\caption{General workflow of traditional graph pooling networks.}
+    \label{fig:traditional_pipeline}
+\end{figure}
+
+\paragraph{Limitation of traditional pooling methods}
+
+A critical limitation of existing pooling techniques lies in their treatment of inter-cluster relationships. Node-based pooling methods \cite{gao2019graph, lee2019self, ranjan2020asap, zhang2018end}, in which edges related to unimportant nodes are simply deleted, lacks sufficient preservation of graph connectivity, leading to a loss of structural information that is essential for modeling complex graph interactions. While cluster-based methods \cite{baek2021accurate, bianchi2020spectral, ma2019graph, ying2018hierarchical, yuan2020structpool} effectively summarize the internal structure of clusters, they often oversimplify the connectivity of the coarsened graph as \(A_{coar} = S^TAS\), which is an undirected representation that only counts the effective number of connections between clusters. This oversight can hinder the GNN's ability to learn meaningful representations for tasks where the interplay between clusters is significant.
+
+
+\section{Methods}
+
+\label{methods}
+
+We introduce ICEPool, a novel graph coarsening framework that comprises two key components: (1). connection entropy matrix, a representation of coarsened graph's connectivity for distinguishing inter-cluster connections, and (2). SVDPool, an advanced cluster coarsening technique designed for coarsening clusters while capturing the undirected nature of inter-cluster connectivity.
+
+\subsection{Preliminaries}
+
+We first formalize the notation for describing intra- and inter-cluster connectivity, extending the framework introduced in Section \ref{traditional_unified_view}.
+
+For a graph \(\mathcal{G} = (\mathcal{V}, \mathcal{E})\) with adjacency matrix \(A\) and cluster assignment matrix \(S \in \{0, 1\}^{N \times K}\), the \textit{intra-cluster adjacency matrix} is defined as:
+
+\begin{equation}A_{int} = (SS^T) \odot A\end{equation}
+
+where \(\odot\) denotes Hadamard product. This captures all edges between nodes within the same clusters.
+
+The \textit{inter-cluster adjacency matrix} is
+\begin{equation}A_{ext} = A - A_{int}\end{equation}
+representing all edges connecting different clusters.
+
+The \textit{inter-cluster connection matrix} of cluster \(a\) to cluster \(b\) is \(A_{a \rightarrow b} \in \mathbb{R}^{N_a \times N_b}\) such that
+\begin{equation}A_{a \rightarrow b}[i, j] = 1 \text{ iff } A[\Gamma^{(a)}[i], \Gamma^{(b)}[j]] = 1\end{equation}
+i.e. the \(i\)th node in cluster \(a\) is connected to the \(j\)th node in cluster \(b\). 
+
+
+\subsection{Connection Entropy-augmented Graph Attention}
+
+To enhance the expressiveness of coarsened graph representations, we propose integrating a novel measure of inter-cluster structure into attention-based aggregation mechanisms. This section introduces the motivation and definition of connection entropy, followed by its integration with graph attention networks.
+
+
+\subsubsection{Connection Entropy}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.70\linewidth]{connection_entropy.pdf}
+\caption{Illustration of \textbf{Connection Entropy} \(\mathcal{H}\). Both graphs have the same number of inter-cluster edges between cluster \(i\) and cluster \(j\), resulting in identical coarsened edge weights \(A_{coar}[i, j] = 5\). However, the connection patterns differ: in the left example, edges are evenly distributed across nodes, while in the right, they are concentrated on a few nodes. The coarsened representation \(A_{coar}\) fails to capture this distinction due to its symmetry and reliance on edge count alone. In contrast, \(\mathcal{H}[i, j]\) reflects the distribution of connections, making it a more expressive measure of inter-cluster structure.}
+    \label{fig:connection_entropy}
+\end{figure}
+
+\label{sec:connection entropy}
+
+Representing the coarsened structure by \(A_{coar}\) often fails to capture the structural differences in how clusters are connected. To address this limitation, we introduce a new measure called connection entropy, denoted by \(\mathcal{H}\), which quantifies the distribution of connections between clusters rather than just the count of edges. For two clusters \(i\) and \(j\), let \(P_{ij} \in \mathbb{R}^{N_i}\) be defined as:
+
+\begin{equation}P_{ij}[n] = \frac{\sum_{k \in \Gamma^{(j)}} A_{i \rightarrow j}[n, k]}{\sum(A_{i \rightarrow j})}\end{equation}
+
+where \(\sum(A)\) is the sum of all entries in \(A\). \(P_{ij}[n]\) can be interpreted as the probability of picking an edge with the \(n\)th node in cluster \(i\) at one end if we uniformly sample the edges between two clusters. The connection entropy matrix \(\mathcal{H} \in \mathbb{R}^{K \times K}\) is defined as:
+\begin{equation}\mathcal{H}[i, j] = -\sum_{n=1}^{N_i} P_{ij}[n] \log P_{ij}[n]\end{equation}
+
+For a fixed number of edges between two clusters, \(\mathcal{H}\) assigns a lower value when connections are concentrated on a few nodes and a higher value when being evenly distributed across many nodes.
+
+
+
+\subsubsection{Integration with Graph Attention}
+To leverage our enriched edge features \(E = [A_{coar} \mathbin\Vert \mathcal{H} \mathbin\Vert \mathcal{H}^T]\) where \(\mathbin\Vert\) represents concatenation along the last dimension, we adopt two attention-based architectures:
+
+\textbf{1. GAT with edge attribute:}
+Graph Attention Network \cite{velivckovic2017graph} can incorporate edge features by concatenating them to node representations during attention computation:
+\begin{equation}
+    \alpha_{ij} = \text{softmax}\left( \text{LeakyReLU}\left( \mathbf{a}^T [\mathbf{W}\mathbf{h}_i \mathbin\Vert \mathbf{W}\mathbf{h}_j \mathbin\Vert \mathbf{W}_e E_{ij\cdot}] \right) \right)
+\end{equation}
+
+\textbf{2. Edge-Featured GAT (EGAT):} 
+EGAT \cite{gong2019exploiting} explicitly integrates edge features through:
+\begin{equation}
+    \alpha = \text{DS}\left( \text{LeakyReLU}\left( \mathbf{a}^T [\mathbf{W}\mathbf{h}_i \mathbin\Vert \mathbf{W}\mathbf{h}_j] \right) \cdot E_{ijp} 
+        \right)
+\end{equation}
+with Doubly Stochastic Normalization (DSN). We adopt a Sinkhorn-type approximation that alternately normalizes rows and columns:
+\begin{align}
+    \tilde{E}_{ijp} &= \frac{E_{ijp}}{\sum_{k} E_{ikp}} \\
+    \text{DS}(E)_{ijp} &= \frac{\tilde{E}_{ijp}}{\sum_{k} \tilde{E}_{kjp}}
+\end{align}
+
+In our architecture, we replace the conventional stack of multiple GNN layers after pooling operations by one GAT or EGAT layer.
+
+\subsection{SVDPool}
+
+While connection entropy effectively captures inter-cluster connectivity and provides a more informative representation, it solely focuses on the message passing in the coarsened graph and does not account for the pooling process. To further enhance the expressiveness of the coarsened graph, we introduce \textbf{SVDPool}, a method that utilizes singular value decomposition (SVD) to refine node representations in a way that adapts to the asymmetric structure of directed graphs.
+
+\subsubsection{Motivation}
+Spectral decomposition is widely recognized for its effectiveness in node clustering and graph classification tasks, particularly for undirected graphs. Notable examples are Spectral Clustering and EigenPool \cite{ma2019graph}. However, spectral analysis can't be readily generalized to connectivity between clusters. The connection entropy matrix introduced in the previous section highlights that asymmetric matrices provide a more accurate representation of coarsened graph's connectivity. This observation poses a fundamental challenge: The connection matrix \( A_{i \rightarrow j} \) between two clusters \( i \) and \( j \) is generally asymmetric, making eigendecomposition difficult to apply.  
+
+\subsubsection{Directed pooling via SVDPool}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=1.0\linewidth]{SVDPool.pdf}
+\caption{Illustration of SVDPool. Node features are modulated by aggregation weights during message passing.}
+    \label{fig:svdpool}
+\end{figure}
+
+Inspired by the success of \cite{wang2020spectral} and \cite{ma2019graph}, we introduce \textbf{SVDPool}, a novel approach that leverages singular value decomposition (SVD) to effectively model directed inter-cluster connections.
+
+\textbf{SVDPool:} For connected clusters \(i\) and \(j\), let the SVD result for \(A_{i \rightarrow j}\) be
+\begin{equation}A_{i \rightarrow j} = U_{i \rightarrow j}\Sigma_{i \rightarrow j} V_{i \rightarrow j}^T\end{equation}
+For the \(l\)-th component, we first upsample the \(l\)-th column \(u_{i\rightarrow j}^l\), \(v_{i\rightarrow j}^l\) of \(U_{i \rightarrow j}\), \(V_{i \rightarrow j}\):
+\begin{equation}\bar{u}_{i\rightarrow j}^l = \sqrt{\sigma_l}\, C^{(i)}u_{i\rightarrow j}^l, \quad\bar{v}_{i\rightarrow j}^l = \sqrt{\sigma_l}\, C^{(j)}v_{i\rightarrow j}^l\end{equation}
+And the node aggregation is the weighted sum of nodes features:
+\begin{equation}X_{i \rightarrow j}^l = \left(\bar{u}_{i \rightarrow j}^l\right)^TX, \quad X_{j \rightarrow i}^l = \left(\bar{v}_{i \rightarrow j}^l\right)^TX\end{equation}
+Let \(\mathcal{U}^l \in \mathbb{R}^{K \times K \times N}\) such that:
+\begin{equation}
+\mathcal{U}_{ij}^l =
+\begin{cases} 
+\bar{u}_{i\rightarrow j}^l & \text{if } i\ne j\text{ and } j \in \mathrm{Neighborhood}(i), \\
+0 & \text{otherwise }
+\end{cases}
+\end{equation}
+
+
+To aggregate the whole neighborhood, we take the sum over all clusters:
+\begin{equation}X_{\cdot \rightarrow j}^l = \sum_{i}^K\left(\mathcal{U}_{ij}^l\right)^TX\end{equation}
+Finally, the graph signal after SVDPool is 
+\begin{equation}Y^l = \Big\Vert_j X_{\cdot \rightarrow j}^l = \mathbf{U}^l X \quad\text{ where } \quad\mathbf{U}^l = \Bigg\Vert_j\left(\sum_{i}^K\left(\mathcal{U}_{ij}^{l}\right)^T\right)\end{equation}
+
+To ensure scalability and robustness, several refinements are incorporated into SVDPool:
+\begin{enumerate}
+
+\item \textbf{Low-rank approximation.} Only the top \(H\) singular components are retained to reduce computational overhead while preserving the most informative directional patterns. If fewer than \(H\) components are available, the missing vectors are set to zero.
+
+\item \textbf{Extended neighborhood perception.} To capture indirect or multi-hop interactions, we extend the adjacency matrices by replacing \(A_{i \rightarrow j}\) with \(A'_{i \rightarrow j}\), defined as:
+\begin{equation}
+A'_{i \rightarrow j}[m, n] = 1 \quad \text{iff} \quad (A^p + A^{p-1})_{\Gamma^{(i)}(m), \Gamma^{(j)}(n)} = 1
+\end{equation}
+Intuitively, \(p\) defines the radius of each cluster's neighborhood, and a value around $3$ is observed to be sufficient based on experiments.
+
+\item \textbf{Singular value weighting.} As shown in Eq.~(10), singular vectors are weighted by the square root of their corresponding singular values \(\sqrt{\sigma_l}\) to better reflect the contribution of each component.
+
+\item \textbf{Precomputable aggregation weight.} As SVD is performed on inter-cluster adjacency matrices, the process is suited for deterministic pooling frameworks where coarsening assignments remain fixed and can be precomputed.
+
+\end{enumerate}
+
+
+
+\subsubsection{Method Analysis}
+
+We will show how SVD is related to inter-cluster connectivity and how SVDPool enhances model's understanding of the adjacency matrix.
+
+\textbf{Proposition: SVDPool Perfect Reconstruction.} If \(N_{max}\) components are used, then inter-cluster connection matrix \(A_{ext}\) can be perfectly reconstructed.
+
+Proof: 
+\begin{align*}
+\sum_{l=1}^{N_{\text{max}}} \sum_{i\ne j}^N \mathcal{U}_{i,j,:}^l (\mathcal{U}_{j,i,:}^l)^T 
+&= \sum_{l=1}^{N_{\text{max}}} \sum_{i=1}^N \sum_{\substack{j \ne i}}^N \bar{u}_{i \rightarrow j}'^l \, \bar{v}_{i \rightarrow j}'^{lT} \\
+&= \sum_{i=1}^N \sum_{\substack{j \ne i}}^N \sum_{l=1}^{N_{\text{max}}} \sigma_l \, C^{(i)} u_{i \rightarrow j}^l \, v_{i \rightarrow j}^{lT} (C^{(j)})^T \\
+&= \sum_{i=1}^N \sum_{\substack{j \ne i}}^N C^{(i)} \left( \sum_{l=1}^{N_{\text{max}}} \sigma_l u_{i \rightarrow j}^l v_{i \rightarrow j}^{lT} \right) (C^{(j)})^T \\
+&= \sum_{i=1}^N \sum_{\substack{j \ne i}}^N C^{(i)} A_{i \rightarrow j} (C^{(j)})^T \\
+&= A_{\text{ext}}
+\end{align*}
+
+
+The ability to perfectly reconstruct inter-cluster connectivity highlights a fundamental advantage of SVDPool. By deploying SVDPool on an existing method that effectively preserves intra-cluster connectivity, the model provides a more comprehensive representation, ensuring that the coarsened graph retains both local and global connectivity patterns. 
+
+\subsection{ICEPool Architecture}  
+\label{subsec:ice_arch}  
+
+\begin{figure}[t]  
+    \centering  
+    \includegraphics[width=1.0\linewidth]{ICE_Pipeline.pdf}  
+    \caption{ICEPool architecture. A SVDPool layer is added parallel to standard graph pooling layer, while the standard GNN layers that follows is replaced by a Connection Entropy-enhenced GAT layer.}  
+    \label{fig:ice_arch}  
+\end{figure}  
+
+ICEPool extends traditional graph pooling frameworks through three stages (Figure \ref{fig:ice_arch}):  
+
+\begin{enumerate} 
+    \item \textbf{Preprocessing (optional)}: For deterministic clustering, connection entropy \(\mathcal{H}\) and SVDPool components are precomputed once from \(A\) and \(S\).  
+    \item \textbf{Connection Entropy-enhanced GAT (CEGAT)}: Replaces standard GNN stacks after graph pooling layer with a single-head GAT/EGAT layer operating on edge features \(E = [A_{coar} \mathbin\Vert \mathcal{H} \mathbin\Vert \mathcal{H}^T]\).
+    \item \textbf{SVDPool}: In addition to original graph pooling operation, SVDPool is applied to coarsen clusters while preserving asymmetric inter-cluster connectivity via spectral reconstruction of \(A_{ext}\).  
+\end{enumerate}  
+
+The architecture preserves the base model’s intra-cluster operations while augmenting inter-cluster processing. By separating intra/inter-cluster processing, ICEPool enhances structural fidelity without compromising the base model’s core functionality. The simple single-head attention layer and precomputation strategy guarantees the efficiency of the enhanced model.
+
+\begin{table*}[ht]
+\caption{Dataset Statistics}
+\centering
+\label{tab:dataset_stats}
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{3}{c}{\textbf{Social Network}} & \multicolumn{4}{c}{\textbf{Bioinformatics}} \\
+ \cmidrule(lr){2-4} \cmidrule(lr){5-8}
+ & IMDB-BINARY & IMDB-MULTI & COLLAB & MUTAG & PROTEINS & D\&D & NCI1 \\
+\midrule
+\# Graphs & 1,000 & 1,500 & 5,000 & 188 & 1,113 & 1,178 & 4,110 \\
+\# Classes & 2 & 3 & 3 & 2 & 2 & 2 & 2 \\
+Avg. \# Nodes & 19.77 & 13.00 & 74.49 & 17.93 & 39.06 & 284.32 & 29.87 \\
+Avg. \# Edges & 96.53 & 65.94 & 2457.78 & 19.79 & 72.82 & 715.66 & 32.30 \\
+
+\midrule
+GCN & 73.26 & 50.39 & 80.59 & 69.50 & 73.24 & 72.05 & 76.29 \\
+GIN & 72.78 & 48.13 & 78.19 & 81.39 & 71.46 & 70.79 & \textbf{80.00}\\
+Set2Set & 72.90 & 50.19 & 79.55 & 69.89 & 73.27 & 71.94 & 68.55\\
+SortPool & 72.12 & 48.18 & 77.87 & 71.94 & 73.17 & 75.58 & 73.82 \\
+SAGPool & 72.16 & 49.47 & 78.85 & 76.78 & 72.02 & 71.54 & 74.18 \\
+StructPool & 72.06 & 50.23 & 77.27 & 79.50 & 75.16 & 78.45 & 78.64 \\
+GMT & 73.48 & 50.66 & 80.74 & 83.44 & 75.09 & 78.72 & 76.35 \\
+DiffPool & 73.14 & 51.31 & 78.68 & 79.22 & 73.03 & 77.56 & 62.32 \\
+SAGPool (hier) & 72.55 & 50.23 & 78.03 & 73.67 & 71.56 & 74.72 & 67.45 \\
+TopKPool & 71.58 & 48.59 & 77.58 & 67.61 & 70.48 & 73.63 & 67.02 \\
+ASAP & 72.81 & 50.78 & 78.64 & 77.83 & 73.92 & 76.58 & 71.48 \\
+MinCutPool & 72.65 & 51.04 & 80.87 & 79.17 & 74.72 & 78.22 & 74.25 \\
+SEP-G & 74.12 & 51.53 & 81.28 & 85.56 & 76.42 & 77.98 & 78.35 \\
+Cluster-GT & \textbf{75.10} & 52.13 & 80.43 & 87.11 & 76.48 & \textbf{79.15} & 78.64 \\
+\midrule
+\textbf{SEP-G ICE} & 74.90 & \textbf{52.47} & \textbf{81.76} & \textbf{87.22} & \textbf{77.21} & 78.44 & 79.54 \\
+\bottomrule
+\end{tabular}
+\label{tab:graph-results-mean}
+\end{table*}
+
+\section{Experiments}
+\label{experiments}
+
+\subsection{Experiment Setup}
+
+To demonstrate the versatility of ICEPool, we integrate it into three hierarchical pooling architectures: SEP-G, DiffPool, and DiffPool-det. All experiments are conducted using 10-fold cross-validation with Accuracy as evaluation metric. For ICE models, we retain the original hyperparameters of each baseline model and only fine-tune the parameters specific to ICEPool. Experiments are performed using NVIDIA A100 80GB PCIe and NVIDIA L40S GPUs.
+
+
+
+We evaluated performance on seven graph classification benchmarks in TU datasets \cite{morris2020tudataset}. The following baseline pooling models are considered:
+\begin{enumerate}
+    \item Backbones: GCN and GIN \cite{kipf2016semi, xu2018powerful}.
+    \item Global Pooling: Set2Set, SortPool, TopKPool, and SAGPool \cite{sutskever2014sequence, zhang2018end, gao2019graph, lee2019self}.
+    \item Hierarchical Pooling: ASAP, StructPool, MinCutPool, GMT, and DiffPool \cite{ranjan2020asap, yuan2020structpool, bianchi2020spectral, baek2021accurate, ying2018hierarchical}.
+    \item State of the Art Models: SEP-G and Cluster-GT \cite{wu2022structural, huang2024cluster}.
+\end{enumerate}
+For SEP-G, we apply a combination of CEGAT and SVDPool modules. We observed that placing SVDPool on the first layer yields the best results in most cases. This is reasonable since earlier layers contain more nodes and denser connectivity, where preserving inter-cluster structure is crucial.
+
+\begin{table}[t]
+\caption{Performance Comparison: SEP-G vs. SEP-G ICE}
+\centering
+\label{tab:sep-comparison-delta}
+\setlength{\tabcolsep}{6pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{lccc}
+\toprule
+ & SEP-G & SEP-G ICE & Gain \\
+\midrule
+IMDB-BINARY & \(74.12 \pm 0.56\) & \(\textbf{74.90} \pm 0.85\) & +0.78 \\
+IMDB-MULTI & \(51.53 \pm 0.65\)& \(\textbf{52.47} \pm 1.00\) & +0.94 \\
+COLLAB & \(81.28 \pm 0.15\) & \(\textbf{81.76} \pm 0.81\) & +0.48 \\
+MUTAG & \(85.56 \pm 1.09\)& \(\textbf{87.22} \pm 1.39\) & +1.66 \\
+PROTEINS & \(76.42 \pm 0.39\) & \(\textbf{77.21} \pm 1.08\) & +0.79 \\
+D\&D & \(77.98 \pm 0.57\)& \(\textbf{78.44} \pm 0.63\) & +0.46 \\
+NCI1 & \(78.35 \pm 0.33\) & \(\textbf{79.54} \pm 0.85\) & +1.19 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Performance Comparison: DiffPool vs. DiffPool ICE}
+\centering
+\label{tab:diffpool-comparison}
+\setlength{\tabcolsep}{6pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{lcccc}
+\toprule
+ & DiffPool & DiffPool ICE (EGAT) & DiffPool ICE (GAT) & Gain \\
+\midrule
+MUTAG & \(79.29\pm 1.24\) & \(80.09\pm 0.87\) & \(\textbf{80.42}\pm 1.40\) & +1.13 \\
+PROTEINS & \(73.24\pm 1.35\) & \(74.68\pm 1.56\) & \(\textbf{74.96}\pm 1.84\) & +1.72 \\
+D\&D & \(77.95\pm 1.03\) & \(\textbf{78.21}\pm 1.18\) & \(76.24\pm 2.35\) & +0.26 \\
+NCI1 & \(76.67\pm 1.88\) & \(77.18\pm 1.65\) & \(\textbf{78.44}\pm 1.17\) & +1.77 \\
+NCI109 & \(\textbf{77.04}\pm 1.42\) & \(75.95\pm 1.91\) & \(75.80\pm 2.29\) & -1.09 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For DiffPool, due to the high computational cost of applying SVD dynamically during pooling, we apply only the CEGAT module, using both vanilla GAT and EGAT. Results show consistent improvements across most datasets, with GAT generally yielding greater boosts. An exception is NCI109, where ICE causes a performance drop. This suggests that the effectiveness may vary depending on the structural characteristics of the dataset.
+
+\subsection{Ablation Study on DiffPool-det}
+
+DiffPool-det is a variant of DiffPool that uses a single deterministic pooling layer \cite{dhillon2007weighted}, which makes it suitable for in-depth analysis. We conduct an ablation study by evaluating the base model and its combinations with CEGAT and SVDPool. 
+
+\begin{table}[!htbp]
+\caption{Performance Comparison: DiffPool-det vs. DiffPool-det ICE.}
+\centering
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{lccccc}
+\toprule
+ & MUTAG & PROTEINS & D\&D & NCI1 & NCI109 \\
+\midrule
+DiffPool-det& \(78.47\pm 1.51\) & \(73.60\pm 1.07\) & \(76.15\pm 1.05\) & \(75.64\pm 1.09\) & \(74.43\pm 1.46\)\\
+\midrule
++CEGAT (EGAT) & \(78.47\pm 1.35\) & \(73.87\pm 1.36\) & \(\textbf{76.32}\pm 1.78\) & \(77.60\pm 1.31\) & \(74.28\pm 1.32\)\\
++CEGAT (GAT) & \(79.95\pm 1.08\) & \(\textbf{75.32}\pm 2.61\) & \(72.39\pm 2.34\) & \(\textbf{77.98}\pm 1.34\) & \(75.19\pm 1.59\)\\
++SVDPool & \(79.80\pm 2.06\) & \(72.52\pm 2.41\) & \(76.16\pm 1.12\) & \(75.77\pm 1.58\) & \(74.32\pm 1.94\)\\
++Both (EGAT) & \(79.74\pm 1.09\) & \(73.24\pm 2.42\) & \(75.90\pm 1.15\) & \(76.67\pm 1.01\) & \(\textbf{75.75}\pm 1.13\)\\
++Both (GAT) & \(\textbf{80.37}\pm 1.29\) & \(74.68\pm 1.15\) & \(73.76\pm 3.91\) & \(77.20\pm 2.45\) & \(75.42\pm 1.90\)\\
+\bottomrule
+\end{tabular}
+\label{tab:ablation-diffpool-det}
+\end{table}
+
+The results suggest that the enhancements generally lead to better performance. It is worth noting that the combination of CEGAT and SVDPool does not consistently outperform the individual components, suggesting potential redundancy or interference when applied together.  
+
+\section{Limitations}
+\label{limitations}
+Despite the effectiveness of the proposed methods, several limitations remain that suggest directions for future research:
+
+\begin{enumerate}
+    \item \textbf{Computational Overhead}: ICEPool introduces additional computational cost for calculating connection entropy and SVD components. Moreover, SVDPool imposes a substantial computational burden when applied to non-deterministic pooling methods.
+
+    \item \textbf{Variance in Performance}: Empirical results indicate that ICEPool can increase the variance of accuracy across runs. Although average performance improves, the elevated variability may complicate reproducibility and make performance less stable.
+
+    \item \textbf{Architectural Scope}: Further exploration of architectural variants---such as increasing the number of attention heads or integrating alternative aggregation strategies---may yield additional performance gains.  Future work should also investigate the compatibility of ICE framework with node clustering approaches.
+\end{enumerate}
+
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+In this paper, we reveal the general limitations of current graph pooling methods and propose ICE framework to address the issues and retain the overlooked inter-cluster structural information. In particular, we introduce SVDPool method to reconstruct the adjacency information when performing pooling operation and incorporate the connection entropy in the network to capture more precise inter-cluster structural information. Both theoretical analysis and experiment results prove the effectiveness of our methods. More importantly, our method can be applied to a wide range of pooling methods and provide an insight into reserving and leveraging the inter-cluster structural information.
+
+\bibliographystyle{plainnat}
+\bibliography{custom}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% \newpage
+% \section*{NeurIPS Paper Checklist}
+
+% \begin{enumerate}
+
+% \item {\bf Claims}
+%     \item[] Question: Do the main claims made in the abstract and introduction accurately reflect the paper's contributions and scope?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The problem and proposed solutions are addressed in the sections that follows.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the abstract and introduction do not include the claims made in the paper.
+%         \item The abstract and/or introduction should clearly state the claims made, including the contributions made in the paper and important assumptions and limitations. A No or NA answer to this question will not be perceived well by the reviewers. 
+%         \item The claims made should match theoretical and experimental results, and reflect how much the results can be expected to generalize to other settings. 
+%         \item It is fine to include aspirational goals as motivation as long as it is clear that these goals are not attained by the paper. 
+%     \end{itemize}
+
+% \item {\bf Limitations}
+%     \item[] Question: Does the paper discuss the limitations of the work performed by the authors?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: We added a limitation section.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper has no limitation while the answer No means that the paper has limitations, but those are not discussed in the paper. 
+%         \item The authors are encouraged to create a separate "Limitations" section in their paper.
+%         \item The paper should point out any strong assumptions and how robust the results are to violations of these assumptions (e.g., independence assumptions, noiseless settings, model well-specification, asymptotic approximations only holding locally). The authors should reflect on how these assumptions might be violated in practice and what the implications would be.
+%         \item The authors should reflect on the scope of the claims made, e.g., if the approach was only tested on a few datasets or with a few runs. In general, empirical results often depend on implicit assumptions, which should be articulated.
+%         \item The authors should reflect on the factors that influence the performance of the approach. For example, a facial recognition algorithm may perform poorly when image resolution is low or images are taken in low lighting. Or a speech-to-text system might not be used reliably to provide closed captions for online lectures because it fails to handle technical jargon.
+%         \item The authors should discuss the computational efficiency of the proposed algorithms and how they scale with dataset size.
+%         \item If applicable, the authors should discuss possible limitations of their approach to address problems of privacy and fairness.
+%         \item While the authors might fear that complete honesty about limitations might be used by reviewers as grounds for rejection, a worse outcome might be that reviewers discover limitations that aren't acknowledged in the paper. The authors should use their best judgment and recognize that individual actions in favor of transparency play an important role in developing norms that preserve the integrity of the community. Reviewers will be specifically instructed to not penalize honesty concerning limitations.
+%     \end{itemize}
+
+% \item {\bf Theory assumptions and proofs}
+%     \item[] Question: For each theoretical result, does the paper provide the full set of assumptions and a complete (and correct) proof?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The complete proof for Proposition 1 and preliminaries are detailed in Section \ref{methods}. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not include theoretical results. 
+%         \item All the theorems, formulas, and proofs in the paper should be numbered and cross-referenced.
+%         \item All assumptions should be clearly stated or referenced in the statement of any theorems.
+%         \item The proofs can either appear in the main paper or the supplemental material, but if they appear in the supplemental material, the authors are encouraged to provide a short proof sketch to provide intuition. 
+%         \item Inversely, any informal proof provided in the core of the paper should be complemented by formal proofs provided in appendix or supplemental material.
+%         \item Theorems and Lemmas that the proof relies upon should be properly referenced. 
+%     \end{itemize}
+
+%     \item {\bf Experimental result reproducibility}
+%     \item[] Question: Does the paper fully disclose all the information needed to reproduce the main experimental results of the paper to the extent that it affects the main claims and/or conclusions of the paper (regardless of whether the code and data are provided or not)?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The model structure and training settings are all clearly stated. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not include experiments.
+%         \item If the paper includes experiments, a No answer to this question will not be perceived well by the reviewers: Making the paper reproducible is important, regardless of whether the code and data are provided or not.
+%         \item If the contribution is a dataset and/or model, the authors should describe the steps taken to make their results reproducible or verifiable. 
+%         \item Depending on the contribution, reproducibility can be accomplished in various ways. For example, if the contribution is a novel architecture, describing the architecture fully might suffice, or if the contribution is a specific model and empirical evaluation, it may be necessary to either make it possible for others to replicate the model with the same dataset, or provide access to the model. In general. releasing code and data is often one good way to accomplish this, but reproducibility can also be provided via detailed instructions for how to replicate the results, access to a hosted model (e.g., in the case of a large language model), releasing of a model checkpoint, or other means that are appropriate to the research performed.
+%         \item While NeurIPS does not require releasing code, the conference does require all submissions to provide some reasonable avenue for reproducibility, which may depend on the nature of the contribution. For example
+%         \begin{enumerate}
+%             \item If the contribution is primarily a new algorithm, the paper should make it clear how to reproduce that algorithm.
+%             \item If the contribution is primarily a new model architecture, the paper should describe the architecture clearly and fully.
+%             \item If the contribution is a new model (e.g., a large language model), then there should either be a way to access this model for reproducing the results or a way to reproduce the model (e.g., with an open-source dataset or instructions for how to construct the dataset).
+%             \item We recognize that reproducibility may be tricky in some cases, in which case authors are welcome to describe the particular way they provide for reproducibility. In the case of closed-source models, it may be that access to the model is limited in some way (e.g., to registered users), but it should be possible for other researchers to have some path to reproducing or verifying the results.
+%         \end{enumerate}
+%     \end{itemize}
+
+
+% \item {\bf Open access to data and code}
+%     \item[] Question: Does the paper provide open access to the data and code, with sufficient instructions to faithfully reproduce the main experimental results, as described in supplemental material?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The model implementation and hyperparameters are all open-source. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that paper does not include experiments requiring code.
+%         \item Please see the NeurIPS code and data submission guidelines (\url{https://nips.cc/public/guides/CodeSubmissionPolicy}) for more details.
+%         \item While we encourage the release of code and data, we understand that this might not be possible, so “No” is an acceptable answer. Papers cannot be rejected simply for not including code, unless this is central to the contribution (e.g., for a new open-source benchmark).
+%         \item The instructions should contain the exact command and environment needed to run to reproduce the results. See the NeurIPS code and data submission guidelines (\url{https://nips.cc/public/guides/CodeSubmissionPolicy}) for more details.
+%         \item The authors should provide instructions on data access and preparation, including how to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+%         \item The authors should provide scripts to reproduce all experimental results for the new proposed method and baselines. If only a subset of experiments are reproducible, they should state which ones are omitted from the script and why.
+%         \item At submission time, to preserve anonymity, the authors should release anonymized versions (if applicable).
+%         \item Providing as much information as possible in supplemental material (appended to the paper) is recommended, but including URLs to data and code is permitted.
+%     \end{itemize}
+
+
+% \item {\bf Experimental setting/details}
+%     \item[] Question: Does the paper specify all the training and test details (e.g., data splits, hyperparameters, how they were chosen, type of optimizer, etc.) necessary to understand the results?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The experiment setting is fully explained in Section \ref{experiments}. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not include experiments.
+%         \item The experimental setting should be presented in the core of the paper to a level of detail that is necessary to appreciate the results and make sense of them.
+%         \item The full details can be provided either with the code, in appendix, or as supplemental material.
+%     \end{itemize}
+
+% \item {\bf Experiment statistical significance}
+%     \item[] Question: Does the paper report error bars suitably and correctly defined or other appropriate information about the statistical significance of the experiments?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: It is stated in Section \ref{experiments} that we used 10 fold cross-validation. We also reported both mean and standard deviation of the accuracies. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not include experiments.
+%         \item The authors should answer "Yes" if the results are accompanied by error bars, confidence intervals, or statistical significance tests, at least for the experiments that support the main claims of the paper.
+%         \item The factors of variability that the error bars are capturing should be clearly stated (for example, train/test split, initialization, random drawing of some parameter, or overall run with given experimental conditions).
+%         \item The method for calculating the error bars should be explained (closed form formula, call to a library function, bootstrap, etc.)
+%         \item The assumptions made should be given (e.g., Normally distributed errors).
+%         \item It should be clear whether the error bar is the standard deviation or the standard error of the mean.
+%         \item It is OK to report 1-sigma error bars, but one should state it. The authors should preferably report a 2-sigma error bar than state that they have a 96\% CI, if the hypothesis of Normality of errors is not verified.
+%         \item For asymmetric distributions, the authors should be careful not to show in tables or figures symmetric error bars that would yield results that are out of range (e.g. negative error rates).
+%         \item If error bars are reported in tables or plots, The authors should explain in the text how they were calculated and reference the corresponding figures or tables in the text.
+%     \end{itemize}
+
+% \item {\bf Experiments compute resources}
+%     \item[] Question: For each experiment, does the paper provide sufficient information on the computer resources (type of compute workers, memory, time of execution) needed to reproduce the experiments?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: The devices we used to conduct the experiments are reported in Section \ref{experiments}.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not include experiments.
+%         \item The paper should indicate the type of compute workers CPU or GPU, internal cluster, or cloud provider, including relevant memory and storage.
+%         \item The paper should provide the amount of compute required for each of the individual experimental runs as well as estimate the total compute. 
+%         \item The paper should disclose whether the full research project required more compute than the experiments reported in the paper (e.g., preliminary or failed experiments that didn't make it into the paper). 
+%     \end{itemize}
+    
+% \item {\bf Code of ethics}
+%     \item[] Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS Code of Ethics \url{https://neurips.cc/public/EthicsGuidelines}?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: : Our research strictly adheres to the NeurIPS
+% Code of Ethics.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the authors have not reviewed the NeurIPS Code of Ethics.
+%         \item If the authors answer No, they should explain the special circumstances that require a deviation from the Code of Ethics.
+%         \item The authors should make sure to preserve anonymity (e.g., if there is a special consideration due to laws or regulations in their jurisdiction).
+%     \end{itemize}
+
+
+% \item {\bf Broader impacts}
+%     \item[] Question: Does the paper discuss both potential positive societal impacts and negative societal impacts of the work performed?
+%     \item[] Answer: or \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: There is no societal impact.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that there is no societal impact of the work performed.
+%         \item If the authors answer NA or No, they should explain why their work has no societal impact or why the paper does not address societal impact.
+%         \item Examples of negative societal impacts include potential malicious or unintended uses (e.g., disinformation, generating fake profiles, surveillance), fairness considerations (e.g., deployment of technologies that could make decisions that unfairly impact specific groups), privacy considerations, and security considerations.
+%         \item The conference expects that many papers will be foundational research and not tied to particular applications, let alone deployments. However, if there is a direct path to any negative applications, the authors should point it out. For example, it is legitimate to point out that an improvement in the quality of generative models could be used to generate deepfakes for disinformation. On the other hand, it is not needed to point out that a generic algorithm for optimizing neural networks could enable people to train models that generate Deepfakes faster.
+%         \item The authors should consider possible harms that could arise when the technology is being used as intended and functioning correctly, harms that could arise when the technology is being used as intended but gives incorrect results, and harms following from (intentional or unintentional) misuse of the technology.
+%         \item If there are negative societal impacts, the authors could also discuss possible mitigation strategies (e.g., gated release of models, providing defenses in addition to attacks, mechanisms for monitoring misuse, mechanisms to monitor how a system learns from feedback over time, improving the efficiency and accessibility of ML).
+%     \end{itemize}
+    
+% \item {\bf Safeguards}
+%     \item[] Question: Does the paper describe safeguards that have been put in place for responsible release of data or models that have a high risk for misuse (e.g., pretrained language models, image generators, or scraped datasets)?
+%     \item[] Answer: or \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: Our work does not involve such risk.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper poses no such risks.
+%         \item Released models that have a high risk for misuse or dual-use should be released with necessary safeguards to allow for controlled use of the model, for example by requiring that users adhere to usage guidelines or restrictions to access the model or implementing safety filters. 
+%         \item Datasets that have been scraped from the Internet could pose safety risks. The authors should describe how they avoided releasing unsafe images.
+%         \item We recognize that providing effective safeguards is challenging, and many papers do not require this, but we encourage authors to take this into account and make a best faith effort.
+%     \end{itemize}
+
+% \item {\bf Licenses for existing assets}
+%     \item[] Question: Are the creators or original owners of assets (e.g., code, data, models), used in the paper, properly credited and are the license and terms of use explicitly mentioned and properly respected?
+%     \item[] Answer: \answerYes{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: All datasets and models we used are open-source.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not use existing assets.
+%         \item The authors should cite the original paper that produced the code package or dataset.
+%         \item The authors should state which version of the asset is used and, if possible, include a URL.
+%         \item The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+%         \item For scraped data from a particular source (e.g., website), the copyright and terms of service of that source should be provided.
+%         \item If assets are released, the license, copyright information, and terms of use in the package should be provided. For popular datasets, \url{paperswithcode.com/datasets} has curated licenses for some datasets. Their licensing guide can help determine the license of a dataset.
+%         \item For existing datasets that are re-packaged, both the original license and the license of the derived asset (if it has changed) should be provided.
+%         \item If this information is not available online, the authors are encouraged to reach out to the asset's creators.
+%     \end{itemize}
+
+% \item {\bf New assets}
+%     \item[] Question: Are new assets introduced in the paper well documented and is the documentation provided alongside the assets?
+%     \item[] Answer: \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: No new assets are introduced. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not release new assets.
+%         \item Researchers should communicate the details of the dataset/code/model as part of their submissions via structured templates. This includes details about training, license, limitations, etc. 
+%         \item The paper should discuss whether and how consent was obtained from people whose asset is used.
+%         \item At submission time, remember to anonymize your assets (if applicable). You can either create an anonymized URL or include an anonymized zip file.
+%     \end{itemize}
+
+% \item {\bf Crowdsourcing and research with human subjects}
+%     \item[] Question: For crowdsourcing experiments and research with human subjects, does the paper include the full text of instructions given to participants and screenshots, if applicable, as well as details about compensation (if any)? 
+%     \item[] Answer: \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: No crowdsourcing experiments are conducted. 
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not involve crowdsourcing nor research with human subjects.
+%         \item Including this information in the supplemental material is fine, but if the main contribution of the paper involves human subjects, then as much detail as possible should be included in the main paper. 
+%         \item According to the NeurIPS Code of Ethics, workers involved in data collection, curation, or other labor should be paid at least the minimum wage in the country of the data collector. 
+%     \end{itemize}
+
+% \item {\bf Institutional review board (IRB) approvals or equivalent for research with human subjects}
+%     \item[] Question: Does the paper describe potential risks incurred by study participants, whether such risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals (or an equivalent approval/review based on the requirements of your country or institution) were obtained?
+%     \item[] Answer: \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: No human subjects are involved.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the paper does not involve crowdsourcing nor research with human subjects.
+%         \item Depending on the country in which research is conducted, IRB approval (or equivalent) may be required for any human subjects research. If you obtained IRB approval, you should clearly state this in the paper. 
+%         \item We recognize that the procedures for this may vary significantly between institutions and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the guidelines for their institution. 
+%         \item For initial submissions, do not include any information that would break anonymity (if applicable), such as the institution conducting the review.
+%     \end{itemize}
+
+% \item {\bf Declaration of LLM usage}
+%     \item[] Question: Does the paper describe the usage of LLMs if it is an important, original, or non-standard component of the core methods in this research? Note that if the LLM is used only for writing, editing, or formatting purposes and does not impact the core methodology, scientific rigorousness, or originality of the research, declaration is not required.
+%     %this research? 
+%     \item[] Answer: \answerNA{} % Replace by \answerYes{}, \answerNo{}, or \answerNA{}.
+%     \item[] Justification: LLM is used only for editing.
+%     \item[] Guidelines:
+%     \begin{itemize}
+%         \item The answer NA means that the core method development in this research does not involve LLMs as any important, original, or non-standard components.
+%         \item Please refer to our LLM policy (\url{https://neurips.cc/Conferences/2025/LLM}) for what should or should not be described.
+%     \end{itemize}
+
+% \end{enumerate}
+
+\end{document}

@@ -15,7 +15,9 @@ class GraphSampler(torch.utils.data.Dataset):
         self.feature_all = []
         self.label_all = []
         self.assign_matrices = assign_matrices
-        self.assign_dim = assign_matrices[0].shape[-1]
+        # FIX: Guard against None when assign_matrices is not provided (e.g. from other_tests.py).
+        # Without this, assign_matrices[0].shape[-1] raises TypeError.
+        self.assign_dim = assign_matrices[0].shape[-1] if assign_matrices is not None else 0
         self.edgefeat_lists = edgefeat_lists
         self.edgepool_matrices_dics = edgepool_matrices_dics
         self.num_nodes_after_det_pool = num_nodes_after_det_pool
@@ -33,7 +35,10 @@ class GraphSampler(torch.utils.data.Dataset):
         for G in G_list:
             adj = np.array(nx.to_numpy_array(G))
             if normalize:
-                sqrt_deg = np.diag(1.0 / np.sqrt(np.sum(adj, axis=0, dtype=float).squeeze()))
+                # FIX: Add epsilon to prevent division by zero for isolated nodes (degree=0)
+                deg = np.sum(adj, axis=0, dtype=float).squeeze()
+                deg = np.clip(deg, a_min=1e-10, a_max=None)
+                sqrt_deg = np.diag(1.0 / np.sqrt(deg))
                 adj = np.matmul(np.matmul(sqrt_deg, adj), sqrt_deg)
             self.adj_all.append(adj)
             self.len_all.append(G.number_of_nodes())
@@ -54,7 +59,8 @@ class GraphSampler(torch.utils.data.Dataset):
             elif features == 'deg':
                 self.max_deg = 10
                 degs = np.sum(np.array(adj), 1).astype(int)
-                degs[degs>max_deg] = max_deg
+                # FIX: was 'max_deg' (undefined local), should be 'self.max_deg'
+                degs[degs>self.max_deg] = self.max_deg
                 feat = np.zeros((len(degs), self.max_deg + 1))
                 feat[np.arange(len(degs)), degs] = 1
                 feat = np.pad(feat, ((0, self.max_num_nodes - G.number_of_nodes()), (0, 0)),
@@ -108,19 +114,22 @@ class GraphSampler(torch.utils.data.Dataset):
         adj_padded = np.zeros((self.max_num_nodes, self.max_num_nodes))
         adj_padded[:num_nodes, :num_nodes] = adj
 
-        assign_matrix = self.assign_matrices[idx]
-        assign_matrix_padded = np.zeros((self.max_num_nodes, self.assign_dim))
-        assign_matrix_padded[:assign_matrix.shape[0], :assign_matrix.shape[1]] = assign_matrix
-        # use all nodes for aggregation (baseline)
+        # FIX: Guard against None assign_matrices (used when called from other_tests.py without det pooling)
+        if self.assign_matrices is not None:
+            assign_matrix = self.assign_matrices[idx]
+            assign_matrix_padded = np.zeros((self.max_num_nodes, self.assign_dim))
+            assign_matrix_padded[:assign_matrix.shape[0], :assign_matrix.shape[1]] = assign_matrix
+        else:
+            assign_matrix_padded = np.zeros((self.max_num_nodes, max(self.max_num_nodes, 1)))
 
         return {'adj':adj_padded,
                 'feats':self.feature_all[idx].copy(),
                 'label':self.label_all[idx],
                 'num_nodes': num_nodes,
-                'num_nodes_after_det_pool': self.num_nodes_after_det_pool[idx],
+                'num_nodes_after_det_pool': self.num_nodes_after_det_pool[idx] if self.num_nodes_after_det_pool is not None else num_nodes,
                 'assign_feats':self.assign_feat_all[idx].copy(),
                 'det_assign_matrix':assign_matrix_padded,
-                'det_edgefeat_list':self.edgefeat_lists[idx],
-                'det_edgepool_matrices_dic':self.edgepool_matrices_dics[idx],
+                'det_edgefeat_list':self.edgefeat_lists[idx] if self.edgefeat_lists is not None else None,
+                'det_edgepool_matrices_dic':self.edgepool_matrices_dics[idx] if self.edgepool_matrices_dics is not None else None,
                 }
 

@@ -38,45 +38,47 @@ NUM_TESTS = 10
 def evaluate(dataset, model, args, name='Validation', max_num_examples=None):
     model.eval()
 
-    labels = []
-    preds = []
-    all_loss = 0.0
-    for batch_idx, data in enumerate(dataset):
-        adj = Variable(data['adj'].float(), requires_grad=False).to(args.device)
-        h0 = Variable(data['feats'].float()).to(args.device)
-        label = Variable(data['label'].long()).to(args.device)
-        labels.append(data['label'].long().numpy())
-        batch_num_nodes = data['num_nodes'].int().numpy()
-        batch_num_nodes_after_det_pool = data['num_nodes_after_det_pool'].int().numpy()
-        assign_input = Variable(data['assign_feats'].float(), requires_grad=False).to(args.device)
-        det_assign_matrix = Variable(data['det_assign_matrix'].float(), requires_grad=False).to(args.device)
-        det_edgefeat_list = Variable(data['det_edgefeat_list'].float(), requires_grad=False).to(args.device)
-        det_edgepool_matrices_dic = Variable(data['det_edgepool_matrices_dic'].float(), requires_grad=False).to(args.device)
+    # FIX: Disable gradient computation during evaluation to save memory
+    with torch.no_grad():
+        labels = []
+        preds = []
+        all_loss = 0.0
+        for batch_idx, data in enumerate(dataset):
+            adj = Variable(data['adj'].float(), requires_grad=False).to(args.device)
+            h0 = Variable(data['feats'].float()).to(args.device)
+            label = Variable(data['label'].long()).to(args.device)
+            labels.append(data['label'].long().numpy())
+            batch_num_nodes = data['num_nodes'].int().numpy()
+            batch_num_nodes_after_det_pool = data['num_nodes_after_det_pool'].int().numpy()
+            assign_input = Variable(data['assign_feats'].float(), requires_grad=False).to(args.device)
+            det_assign_matrix = Variable(data['det_assign_matrix'].float(), requires_grad=False).to(args.device)
+            det_edgefeat_list = Variable(data['det_edgefeat_list'].float(), requires_grad=False).to(args.device)
+            det_edgepool_matrices_dic = Variable(data['det_edgepool_matrices_dic'].float(), requires_grad=False).to(args.device)
 
-        ypred = model(h0, adj, batch_num_nodes, batch_num_nodes_after_det_pool=batch_num_nodes_after_det_pool, assign_x=assign_input, det_assign_matrix=det_assign_matrix, det_edgefeat_list=det_edgefeat_list, det_edgepool_matrices_dic=det_edgepool_matrices_dic).to(args.device)
-        if not args.linkpred:
-            loss = model.loss(ypred, label)
-        else:
-            loss = model.loss(ypred, label, adj, batch_num_nodes)
-        _, indices = torch.max(ypred, 1)
-        preds.append(indices.cpu().data.numpy())
+            ypred = model(h0, adj, batch_num_nodes, batch_num_nodes_after_det_pool=batch_num_nodes_after_det_pool, assign_x=assign_input, det_assign_matrix=det_assign_matrix, det_edgefeat_list=det_edgefeat_list, det_edgepool_matrices_dic=det_edgepool_matrices_dic).to(args.device)
+            if not args.linkpred:
+                loss = model.loss(ypred, label)
+            else:
+                loss = model.loss(ypred, label, adj, batch_num_nodes)
+            _, indices = torch.max(ypred, 1)
+            preds.append(indices.cpu().data.numpy())
 
-        all_loss += loss.item()
+            all_loss += loss.item()
 
-        if max_num_examples is not None:
-            if (batch_idx+1)*args.batch_size > max_num_examples:
-                break
+            if max_num_examples is not None:
+                if (batch_idx+1)*args.batch_size > max_num_examples:
+                    break
 
-    labels = np.hstack(labels)
-    preds = np.hstack(preds)
+        labels = np.hstack(labels)
+        preds = np.hstack(preds)
     
-    result = {'prec': metrics.precision_score(labels, preds, average='macro'),
-              'recall': metrics.recall_score(labels, preds, average='macro'),
-              'acc': metrics.accuracy_score(labels, preds),
-              'F1': metrics.f1_score(labels, preds, average="micro"),
-              'loss': all_loss}
-    print(name, " accuracy:", result['acc'])
-    return result
+        result = {'prec': metrics.precision_score(labels, preds, average='macro'),
+                  'recall': metrics.recall_score(labels, preds, average='macro'),
+                  'acc': metrics.accuracy_score(labels, preds),
+                  'F1': metrics.f1_score(labels, preds, average="micro"),
+                  'loss': all_loss}
+        print(name, " accuracy:", result['acc'])
+        return result
 
 def gen_prefix(args):
     if args.bmname is not None:
@@ -250,7 +252,8 @@ def train(dataset, model, args, same_feat=True, val_dataset=None, test_dataset=N
             nn.utils.clip_grad_norm_(model.parameters(), args.clip)
             optimizer.step()
             iter += 1
-            avg_loss += loss
+            # FIX: Use .item() to avoid retaining computation graph, preventing memory leak
+            avg_loss += loss.item()
             #if iter % 20 == 0:
             #    print('Iter: ', iter, ', loss: ', loss.data[0])
             elapsed = time.time() - begin_time
@@ -274,10 +277,11 @@ def train(dataset, model, args, same_feat=True, val_dataset=None, test_dataset=N
             val_result = evaluate(val_dataset, model, args, name='Validation')
             val_accs.append(val_result['acc'])
             val_losses.append(val_result['loss'])
-        if val_result['acc'] > best_val_result['acc'] - 1e-7:
-            best_val_result['acc'] = val_result['acc']
-            best_val_result['epoch'] = epoch
-            best_val_result['loss'] = avg_loss
+            # FIX: val_result comparison must be inside val_dataset check to avoid NameError
+            if val_result['acc'] > best_val_result['acc'] - 1e-7:
+                best_val_result['acc'] = val_result['acc']
+                best_val_result['epoch'] = epoch
+                best_val_result['loss'] = avg_loss
         if test_dataset is not None:
             test_result = evaluate(test_dataset, model, args, name='Test')
             test_result['epoch'] = epoch
@@ -286,12 +290,18 @@ def train(dataset, model, args, same_feat=True, val_dataset=None, test_dataset=N
             test_accs.append(test_result['acc'])
         if writer is not None:
             writer.add_scalar('acc/train_acc', result['acc'], epoch)
-            writer.add_scalar('acc/val_acc', val_result['acc'], epoch)
+            # FIX: val_result/test_result may not exist if datasets are None
+            if val_dataset is not None:
+                writer.add_scalar('acc/val_acc', val_result['acc'], epoch)
             writer.add_scalar('loss/best_val_loss', best_val_result['loss'], epoch)
             if test_dataset is not None:
                 writer.add_scalar('acc/test_acc', test_result['acc'], epoch)
 
-        print('Best val result: ', best_val_result, "test acc: ", test_accs[best_val_result['epoch']])
+        # FIX: test_accs may be empty if test_dataset is None
+        if test_dataset is not None and len(test_accs) > best_val_result['epoch']:
+            print('Best val result: ', best_val_result, "test acc: ", test_accs[best_val_result['epoch']])
+        else:
+            print('Best val result: ', best_val_result)
         best_val_epochs.append(best_val_result['epoch'])
         best_val_accs.append(best_val_result['acc'])
 

@@ -58,7 +58,8 @@ class Trainer(object):
 
     def preprocess_data(self):
         save_dir = os.path.join(PWD, 'preprocessed')
-        save_dir = f"{save_dir}/{args.dataset}"
+        # FIX: Use self.args instead of global args for module-import safety
+        save_dir = f"{save_dir}/{self.args.dataset}"
         if os.path.exists(save_dir):
             with open(f"{save_dir}/edge_feature.jsonl", "r") as f:
                 all_edge_feature = json.load(f)
@@ -172,7 +173,8 @@ class Trainer(object):
             y = torch.LongTensor([d['label'] for d in batch]).to(self.args.device)
             correct += pred.eq(y).sum().item()
             loss += F.nll_loss(out, y, reduction='sum').item()
-        return correct / len(loader), loss / (i+1)
+        # FIX: Should divide by total number of samples, not by loop index (i+1)
+        return correct / len(loader), loss / len(loader)
 
     def train(self):
         self.overall_results = {
@@ -199,7 +201,7 @@ class Trainer(object):
             self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.args.lr, weight_decay=self.args.l2rate)
 
 
-            iter_per_epoch = 50 if args.dataset in i50_dataset \
+            iter_per_epoch = 50 if self.args.dataset in i50_dataset \
                                 else math.ceil(len(train_loader) / self.args.batch_size)
             if self.args.lr_schedule:
                 self.scheduler = get_cosine_schedule_with_warmup(self.optimizer, self.args.patience * iter_per_epoch, self.args.num_epochs * iter_per_epoch)
@@ -209,12 +211,12 @@ class Trainer(object):
             for epoch in range(self.args.num_epochs):
                 self.model.train()
                 total_loss = 0
-                if args.dataset in i50_dataset:
+                if self.args.dataset in i50_dataset:
                     e_iter = range(50)
                 else:
                     e_iter = range(0, len(train_loader), self.args.batch_size)
                 for _ in e_iter:
-                    if args.dataset in i50_dataset:
+                    if self.args.dataset in i50_dataset:
                         indexes = list(range(len(train_loader)))
                         random.shuffle(indexes)
                         batch = [train_loader[i] for i in indexes[:self.args.batch_size]]

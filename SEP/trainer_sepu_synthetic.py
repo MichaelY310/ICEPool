@@ -144,9 +144,11 @@ class Trainer(object):
 
     def eval(self):
         self.model.eval()
-        out = self.model(self.data, self.S_edge_index)
-        target = self.data.x
-        loss = self.criterion(out, target)
+        # FIX: Add torch.no_grad() to avoid unnecessary computation graph during evaluation
+        with torch.no_grad():
+            out = self.model(self.data, self.S_edge_index)
+            target = self.data.x
+            loss = self.criterion(out, target)
         return loss.item(), target.detach().cpu(), out.detach().cpu()
 
     def draw(self, target, out):

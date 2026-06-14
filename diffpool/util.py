@@ -63,7 +63,9 @@ def draw_graph_list(G_list, row, col, fname = 'figs/test'):
     plt.switch_backend('agg')
     for i, G in enumerate(G_list):
         plt.subplot(row, col, i + 1)
-        G_deg = np.array(list(G.degree(G.nodes()).values()))
+        # FIX: G.degree(G.nodes()).values() doesn't work in NetworkX 2.x+
+        # DegreeView is not a dict, use list comprehension instead
+        G_deg = np.array([d for _, d in G.degree()])
         bins = np.arange(20)
         plt.hist(np.array(G_deg), bins=bins, align='left')
         plt.xlabel('degree', fontsize = 3)

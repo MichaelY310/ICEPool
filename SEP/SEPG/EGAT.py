@@ -13,9 +13,10 @@ def DSN2(t):
 
     a = a.expand(-1, t.shape[1])
     b = b.expand(t.shape[0], -1)
-    tt = t + (lamb ** 2 - lamb * (a + b) + a * b) / r
+    # FIX: Add epsilon to prevent division by zero when r is near 0
+    tt = t + (lamb ** 2 - lamb * (a + b) + a * b) / (r + 1e-20)
 
-    ttmatrix = tt / tt.sum(dim=0)[0]
+    ttmatrix = tt / tt.sum(dim=0, keepdim=True)
     ttmatrix = torch.where(t > 0, ttmatrix, t)
     return ttmatrix
 
@@ -44,7 +45,8 @@ def DSN_fast(x):
 
     xx = x + (lamb**2 - lamb * (x_a+x_b) + x_a*x_b) / (r + 1e-20)
 
-    xxmatrix = xx / (xx.sum(dim=0)[0, :] + 1e-20)
+    # FIX: Same DSN normalization bug - each column must be normalized by its own sum.
+    xxmatrix = xx / (xx.sum(dim=0, keepdim=True) + 1e-20)
     xxmatrix = torch.where(x > 0, xxmatrix, x)
 
     return xxmatrix
@@ -82,7 +84,8 @@ class GraphAttentionLayer(nn.Module):
         e = self._prepare_attentional_mechanism_input(Wh) # num_nodes * num_nodes
         e = e * edge_attr  # edgefeat_dim * num_nodes * num_nodes
         zero_vec = -9e15 * torch.ones_like(e)
-        if not edge_attr_mask:
+        # FIX: 'if not tensor' raises RuntimeError for multi-element tensors. Use 'is None' check.
+        if edge_attr_mask is None:
             e = torch.where(edge_attr > 0, e, zero_vec)
         else:
             e = torch.where(edge_attr_mask == 1, e, zero_vec)
@@ -156,7 +159,8 @@ class GAT(nn.Module):
         x = F.dropout(x, self.dropout, training=self.training)  # 起始层
         temp_x = []
         for att in self.attentions:
-            inn_x, edge_attr = att(x, edge_attr)
+            # FIX: Use _ to avoid overwriting original edge_attr across attention heads
+            inn_x, _ = att(x, edge_attr)
             temp_x.append(inn_x)
         x = torch.cat(temp_x, dim=1)  # 起始层
 
@@ -170,8 +174,10 @@ class GAT(nn.Module):
 
         # 输出层
         x = F.dropout(x, self.dropout, training=self.training)  # 输出层
+        # FIX: Remove log_softmax — this is a feature extractor, not a classifier
+        # Note: out_att has concat=False so no internal ELU, the outer F.elu is correct here
         x = F.elu(self.out_att(x, edge_attr))  # 输出层
-        return F.log_softmax(x, dim=1)
+        return x
 
 
 
@@ -204,9 +210,17 @@ class BatchGraphAttentionLayer(nn.Module):
         e = e.transpose(0, 1)
         zero_vec = -9e15 * torch.ones_like(e)
         # e = torch.where(edge_attr > 0, e, zero_vec)
-        edge_attr_mask = edge_attr_mask.unsqueeze(1).repeat(1, e.shape[1], 1, 1)
-        e = torch.where(edge_attr_mask == 1, e, zero_vec)
-        e = F.softmax(e, dim=1)
+        # FIX: Handle edge_attr_mask=None (from BatchGAT which doesn't use masking)
+        if edge_attr_mask is not None:
+            edge_attr_mask = edge_attr_mask.unsqueeze(1).repeat(1, e.shape[1], 1, 1)
+            e = torch.where(edge_attr_mask == 1, e, zero_vec)
+        else:
+            e = torch.where(edge_attr > 0, e, zero_vec)
+        # FIX: e shape is (bs, edgefeat_dim, N, N). dim=1 would normalize over edgefeat_dim (wrong).
+        # In the attention matrix, e[b, ef, target, source] represents attention from source to target.
+        # Softmax should normalize over source nodes (dim=-1, i.e. the last dim).
+        # This is consistent with eigenpool/diffpool BatchGraphAttentionLayer which uses dim=-1.
+        e = F.softmax(e, dim=-1)
 
         attention = F.dropout(e, self.dropout, training=self.training)
         h_prime = torch.bmm(attention.reshape(attention.shape[0], -1, attention.shape[3]), Wh)
@@ -268,7 +282,9 @@ class BatchGAT(nn.Module):
         x = F.dropout(x, self.dropout, training=self.training)  # 起始层
         temp_x = []
         for att in self.attentions:
-            inn_x, edge_attr = att(x, edge_attr)
+            # FIX: Use _ to avoid overwriting original edge_attr across attention heads
+            # FIX: Pass edge_attr_mask=None since BatchGAT doesn't receive it (unused class, but avoid crash)
+            inn_x, _ = att(x, edge_attr, None)
             temp_x.append(inn_x)
         x = torch.cat(temp_x, dim=-1)  # 起始层
 
@@ -282,8 +298,9 @@ class BatchGAT(nn.Module):
 
         # 输出层
         x = F.dropout(x, self.dropout, training=self.training)  # 输出层
-        x = F.elu(self.out_att(x, edge_attr))  # 输出层
-        return F.log_softmax(x, dim=-1)
+        # FIX: Remove log_softmax — this is a feature extractor, not a classifier
+        x = F.elu(self.out_att(x, edge_attr, None))  # 输出层
+        return x
 
 
 class BatchGATFeatureExtractor(nn.Module):
@@ -324,13 +341,14 @@ class BatchGATFeatureExtractor(nn.Module):
             self.add_module('attention_{}'.format(i), attention)
 
         #hidden层
-        self.hidden_atts_list = []
+        # FIX: Use nn.ModuleList so hidden layer parameters are registered for training (paper CEGAT)
+        self.hidden_atts_list = nn.ModuleList()
         for hid_i in range(len(nhid) - 1):
             if hid_i == 0:
-                hidden_atts = [BatchGraphAttentionLayer(nhid[hid_i]*nheads[0]*edgefeat_dim, nhid[hid_i+1], dropout=dropout, alpha=alpha, concat=True).to(device) for _ in range(nheads[1])]
+                hidden_atts = nn.ModuleList([BatchGraphAttentionLayer(nhid[hid_i]*nheads[0]*edgefeat_dim, nhid[hid_i+1], dropout=dropout, alpha=alpha, concat=True).to(device) for _ in range(nheads[1])])
                 self.hidden_atts_list.append(hidden_atts)
             else:
-                hidden_atts = [BatchGraphAttentionLayer(nhid[hid_i]*nheads[1]*edgefeat_dim, nhid[hid_i+1], dropout=dropout, alpha=alpha, concat=True).to(device) for _ in range(nheads[1])]
+                hidden_atts = nn.ModuleList([BatchGraphAttentionLayer(nhid[hid_i]*nheads[1]*edgefeat_dim, nhid[hid_i+1], dropout=dropout, alpha=alpha, concat=True).to(device) for _ in range(nheads[1])])
                 self.hidden_atts_list.append(hidden_atts)
 
         # 输出层
@@ -343,7 +361,8 @@ class BatchGATFeatureExtractor(nn.Module):
         x = F.dropout(x, self.dropout, training=self.training)  # 起始层
         temp_x = []
         for att in self.attentions:
-            inn_x, edge_attr = att(x, edge_attr, edge_attr_mask)
+            # FIX: Use _ to avoid overwriting original edge_attr (Connection Entropy features)
+            inn_x, _ = att(x, edge_attr, edge_attr_mask)
             temp_x.append(inn_x)
         x = torch.cat(temp_x, dim=-1)  # 起始层
 
@@ -352,14 +371,17 @@ class BatchGATFeatureExtractor(nn.Module):
             x = F.dropout(x, self.dropout, training=self.training)#中间层
             temp_x = []
             for att in hidden_atts:
-                inn_x, edge_attr = att(x, edge_attr, edge_attr_mask)
+                # FIX: Use _ to avoid overwriting original edge_attr
+                inn_x, _ = att(x, edge_attr, edge_attr_mask)
                 temp_x.append(inn_x)
             x = torch.cat(temp_x, dim=-1)#中间层
 
         # 输出层
         x = F.dropout(x, self.dropout, training=self.training)  # 输出层
-        x = F.elu(self.out_att(x, edge_attr, edge_attr_mask)[0])  # 输出层
-        return F.log_softmax(x, dim=-1)
+        # FIX: 1) Remove outer F.elu — BatchGraphAttentionLayer already applies ELU when concat=True
+        #      2) Remove log_softmax — this is a feature extractor, not a classifier (paper CEGAT)
+        x = self.out_att(x, edge_attr, edge_attr_mask)[0]
+        return x
 
 
 

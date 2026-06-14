@@ -203,11 +203,12 @@ def benchmark_task(args, writer=None, feat='node-label'):
     if feat == 'node-feat' and 'feat_dim' in graphs[0].graph:
         print('Using node features')
         input_dim = graphs[0].graph['feat_dim']
-    elif feat == 'node-label' and 'label' in graphs[0].node[0]:
+    # FIX: G.node is removed in NetworkX 3.0+, use G.nodes instead
+    elif feat == 'node-label' and 'label' in graphs[0].nodes[0]:
         print('Using node labels')
         for G in graphs:
             for u in G.nodes():
-                G.node[u]['feat'] = np.array(G.node[u]['label'])
+                G.nodes[u]['feat'] = np.array(G.nodes[u]['label'])
     else:
         print('Using constant labels')
         featgen_const = featgen.ConstFeatureGen(np.ones(args.input_dim, dtype=float))
@@ -342,7 +343,8 @@ def benchmark_task_val(args, writer=None, feat='node-label', log_dir=None):
                 input_dim, args.hidden_dim, args.output_dim, args.num_classes,
                 args.num_gc_layers, bn=args.bn, dropout=args.dropout, args=args).to(args.device)
 
-        model, train_accs, val_accs, test_accs, best_val_result = train(train_dataset, model, args,
+        # FIX: train() returns 6 values (added val_losses), unpack all of them
+        model, train_accs, val_accs, test_accs, best_val_result, val_losses = train(train_dataset, model, args,
                                                                         val_dataset=val_dataset, test_dataset=None,
                                                                         writer=writer)
         all_vals.append(np.array(val_accs))

@@ -39,10 +39,12 @@ class Set2Set(nn.Module):
         batch_size = embedding.size()[0]
         n = embedding.size()[1]
 
-        hidden = (torch.zeros(self.num_layers, batch_size, self.lstm_output_dim).cuda(),
-                  torch.zeros(self.num_layers, batch_size, self.lstm_output_dim).cuda())
+        # FIX: Use embedding.device instead of hardcoded .cuda() for CPU/multi-GPU compatibility
+        device = embedding.device
+        hidden = (torch.zeros(self.num_layers, batch_size, self.lstm_output_dim, device=device),
+                  torch.zeros(self.num_layers, batch_size, self.lstm_output_dim, device=device))
 
-        q_star = torch.zeros(batch_size, 1, self.hidden_dim).cuda()
+        q_star = torch.zeros(batch_size, 1, self.hidden_dim, device=device)
         for i in range(n):
             # q: batch_size x 1 x input_dim
             q, hidden = self.lstm(q_star, hidden)

@@ -18,6 +18,9 @@ def clusters_to_Entropy(A_sparse, clusters):
         for j in range(i + 1, num_clusters):
             interconnection = A_sparse[clusters[i], :][:, clusters[j]]
             num_edges_from_i_to_j = interconnection.sum()
+            # FIX: Skip cluster pairs with no edges to avoid division by zero (paper Eq.2-3)
+            if num_edges_from_i_to_j == 0:
+                continue
             p_ij = interconnection.sum(axis=1) / num_edges_from_i_to_j
             p_ji = interconnection.sum(axis=0) / num_edges_from_i_to_j
             p_ij = p_ij[np.where(p_ij > 0)]
@@ -30,14 +33,17 @@ def clusters_to_Entropy(A_sparse, clusters):
 def DSN2(t):
 	a = t.sum(dim=1, keepdim=True)
 	b = t.sum(dim=0, keepdim=True)
-	lamb = torch.cat([a.squeeze(), b.squeeze()], dim=0).max()
+	# FIX: Use squeeze(1)/squeeze(0) to avoid collapsing all dims for 1x1 tensors
+	lamb = torch.cat([a.squeeze(1), b.squeeze(0)], dim=0).max()
 	r = t.shape[0] * lamb - t.sum(dim=0).sum(dim=0)
 
 	a = a.expand(-1, t.shape[1])
 	b = b.expand(t.shape[0], -1)
-	tt = t + (lamb ** 2 - lamb * (a + b) + a * b) / r
+	# FIX: Add epsilon to prevent division by zero when r is near 0
+	tt = t + (lamb ** 2 - lamb * (a + b) + a * b) / (r + 1e-20)
 
-	ttmatrix = tt / tt.sum(dim=0)[0]
+	# FIX: Same DSN column normalization bug - must normalize each column by its own sum, not by first column's sum.
+	ttmatrix = tt / tt.sum(dim=0, keepdim=True)
 	ttmatrix = torch.where(t > 0, ttmatrix, t)
 	return ttmatrix
 
@@ -217,11 +223,11 @@ class Graphs():
 						else:
 							pooling_matrices[j][clusters[i],i] =  U_i[:, len(clusters[i])-1].reshape(-1,1)
 			else:
-
-
+				# FIX: single-node cluster pooling weight should be 1 (fully preserve node features),
+				# not adj (which is 0 due to no self-loops). Original code discarded single-node cluster features.
+				# Paper Eq.(9): Y^l = U^l X, for single-node clusters, U should degenerate to indicator vector.
 				for j in range(num_nodes_in_largest_clusters):
-
-					pooling_matrices[j][clusters[i],i] =  adj.reshape(-1,1)
+					pooling_matrices[j][clusters[i],i] = 1.0
 
 		if not use_SVD:
 			return A_coarsened, pooling_matrices, edgefeat
@@ -291,23 +297,25 @@ class Graphs():
 			# print("num_singular_values_use", num_singular_values_use)
 			for j in range(num_singular_values_use):
 				# lil matrix raise error if you do something like lil_matrix[[0], 1] in which [0] has length only 1.
+				# FIX: Paper Eq.(12) specifies u'_l = sqrt(sigma_l) * u_l, v'_l = sqrt(sigma_l) * v_l. Original code ignored singular values, treating all SVD components equally regardless of their importance.
+				sqrt_sigma = np.sqrt(Lambda[j])
 				if len(target_nodes_id) == 1:
 					edge_pooling_matrices[j][target_cluster_id][target_nodes_id[0], source_cluster_id] = V[:,
-																										 j] * np.sign(
-						V[0, j])
+																									 j] * np.sign(
+						V[0, j]) * sqrt_sigma
 				else:
 					# print(edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id].shape)
 					# print((V[:, j].reshape(-1, 1) * np.sign(V[0, j])).shape)
 					edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id] = V[:, j].reshape(
-						-1, 1) * np.sign(V[0, j])
+						-1, 1) * np.sign(V[0, j]) * sqrt_sigma
 
 				if len(source_nodes_id) == 1:
 					edge_pooling_matrices[j][source_cluster_id][source_nodes_id[0], target_cluster_id] = U[:,
-																										 j] * np.sign(
-						U[0, j])
+																									 j] * np.sign(
+						U[0, j]) * sqrt_sigma
 				else:
 					edge_pooling_matrices[j][source_cluster_id][source_nodes_id, target_cluster_id] = U[:, j].reshape(
-						-1, 1) * np.sign(U[0, j])
+						-1, 1) * np.sign(U[0, j]) * sqrt_sigma
 
 		edge_pooling_matrices_summed = []
 		for x in edge_pooling_matrices:

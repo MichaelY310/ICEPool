@@ -79,9 +79,9 @@ class GcnEncoderGraph(nn.Module):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print('num_layers: ', num_layers)
         print('pred_hidden_dims: ', pred_hidden_dims)
@@ -218,7 +218,7 @@ class GcnEncoderGraph(nn.Module):
     def loss(self, pred, label, type='softmax'):
 
         if type == 'softmax':
-            return F.cross_entropy(pred, label, size_average=True)
+            return F.cross_entropy(pred, label)
         elif type == 'margin':
             batch_size = pred.size()[0]
             label_onehot = torch.zeros(batch_size, self.label_dim).long().to(self.device)
@@ -296,9 +296,9 @@ class EigenPoolEncoder(GcnEncoderGraph):
                                                          label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print("------------------------------------------------")
         print(
@@ -364,7 +364,7 @@ class EigenPoolEncoder(GcnEncoderGraph):
         return y_pred
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        return F.cross_entropy(pred, label)
 
 
 class EdgeFeatGATEncoder(GcnEncoderGraph):
@@ -461,9 +461,9 @@ class EdgeFeatGATEncoder(GcnEncoderGraph):
                                                          label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, adj_pooled_list, edgefeat_list, edgefeat_mask_list,
                 batch_num_nodes, batch_num_nodes_list,
@@ -530,7 +530,7 @@ class EdgeFeatGATEncoder(GcnEncoderGraph):
         return x_tensor
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        return F.cross_entropy(pred, label)
 
 
 class EdgeFeatSVDEncoder(GcnEncoderGraph):
@@ -598,9 +598,9 @@ class EdgeFeatSVDEncoder(GcnEncoderGraph):
                                                          num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print("------------------------------------------------")
         print(
@@ -668,7 +668,7 @@ class EdgeFeatSVDEncoder(GcnEncoderGraph):
         return y_pred
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        return F.cross_entropy(pred, label)
 
 
 class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
@@ -739,9 +739,9 @@ class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
                                                          num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print("------------------------------------------------")
         print(
@@ -809,7 +809,7 @@ class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
         return y_pred
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        return F.cross_entropy(pred, label)
 
 
 class Pool_Edges(nn.Module):

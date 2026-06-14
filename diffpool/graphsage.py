@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from torch.nn import init
 from torch.autograd import Variable
 
 import numpy as np
@@ -14,7 +15,7 @@ class SupervisedGraphSage(nn.Module):
         self.xent = nn.CrossEntropyLoss()
 
         self.weight = nn.Parameter(torch.FloatTensor(enc.embed_dim, num_classes))
-        init.xavier_uniform(self.weight)
+        init.xavier_uniform_(self.weight)
 
     def forward(self, nodes):
         embeds = self.enc(nodes)
@@ -23,5 +24,6 @@ class SupervisedGraphSage(nn.Module):
 
     def loss(self, nodes, labels):
         scores = self.forward(nodes)
-        return self.xent(nn.softmax(scores), labels.squeeze())
+        # FIX: nn.softmax doesn't exist; CrossEntropyLoss expects raw logits (applies log_softmax internally)
+        return self.xent(scores, labels.squeeze())
 

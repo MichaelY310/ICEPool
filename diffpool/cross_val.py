@@ -87,9 +87,13 @@ def iterative_graclus(G, assign_ratio, max_iters = 10):
             edge_index.long(),
             torch.tensor(weights).float()
         )
+    # FIX: The final assign_matrix from apply_graclus must be included in the composition.
+    # Without this, the last pooling step is lost and the output has more clusters than intended.
+    assign_matrices.append(assign_matrix)
 
     assign_matrix = assign_matrices[0]
-    for a in assign_matrices:
+    # NOTE: assign_matrices[0] is always eye(N), so starting from [1:] skips redundant eye@eye multiplication.
+    for a in assign_matrices[1:]:
         assign_matrix @= a
 
     return assign_matrices, adj, assign_matrix
@@ -161,23 +165,25 @@ def getEdgePoolMatrices(adj, assignment_matrix):
         # print("num_singular_values_use", num_singular_values_use)
         for j in range(num_singular_values_use):
             # lil matrix raise error if you do something like lil_matrix[[0], 1] in which [0] has length only 1.
+            # FIX: Paper Eq.(12): u'_l = sqrt(sigma_l) * u_l. Original code ignored singular values, treating all components equally.
+            sqrt_sigma = np.sqrt(Lambda[j])
             if len(target_nodes_id) == 1:
                 edge_pooling_matrices[j][target_cluster_id][target_nodes_id[0], source_cluster_id] = V[:,
                                                                                                      j] * np.sign(
-                    V[0, j])
+                    V[0, j]) * sqrt_sigma
             else:
                 # print(edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id].shape)
                 # print((V[:, j].reshape(-1, 1) * np.sign(V[0, j])).shape)
                 edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id] = V[:, j].reshape(
-                    -1, 1) * np.sign(V[0, j])
+                    -1, 1) * np.sign(V[0, j]) * sqrt_sigma
 
             if len(source_nodes_id) == 1:
                 edge_pooling_matrices[j][source_cluster_id][source_nodes_id[0], target_cluster_id] = U[:,
                                                                                                      j] * np.sign(
-                    U[0, j])
+                    U[0, j]) * sqrt_sigma
             else:
                 edge_pooling_matrices[j][source_cluster_id][source_nodes_id, target_cluster_id] = U[:, j].reshape(
-                    -1, 1) * np.sign(U[0, j])
+                    -1, 1) * np.sign(U[0, j]) * sqrt_sigma
 
     edge_pooling_matrices_summed = []
     for x in edge_pooling_matrices:
@@ -268,7 +274,7 @@ def prepare_val_data(graphs, args, val_idx, max_nodes=0):
         all_assign_matrices = all_assign_matrices.cpu()
         all_edgefeat_lists = all_edgefeat_lists.cpu()
         all_edgepool_matrices_dics = all_edgepool_matrices_dics.cpu()
-        all_num_nodes_after_det_pool = all_num_nodes_after_det_pool.cpu()
+        # FIX: all_num_nodes_after_det_pool is a Python list, not tensor. Removed .cpu() call.
         torch.save([all_assign_matrices, all_edgefeat_lists, all_edgepool_matrices_dics, all_num_nodes_after_det_pool], f"/scratch/yuanyang/ICE-results/DiffPool/preprocessed_data/{args.bmname}.pt")
         print("Deterministic pooling completed.")
         all_assign_matrices, all_edgefeat_lists, all_edgepool_matrices_dics, all_num_nodes_after_det_pool = torch.load(f"/scratch/yuanyang/ICE-results/DiffPool/preprocessed_data/{args.bmname}.pt")

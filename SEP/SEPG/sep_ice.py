@@ -40,8 +40,10 @@ class SEPooling(MessagePassing):
     def forward(self, x: Tensor, edge_index: Adj, size: Size = None, **kwargs) -> Tensor:
         # out = self.propagate(edge_index, x=x, size=size)
         out = self.propagate(edge_index, x=x, size=size[[1,0]])
-        return out
-        # return self.nn(out)
+        # FIX: Must apply self.nn (MLP) to the aggregated output. Without this, the pooling
+        # layer's learnable parameters are never used in forward pass (dead parameters).
+        # Compare with sep_u.py SEPooling which correctly returns self.nn(out).
+        return self.nn(out)
 
     def message(self, x_j: Tensor) -> Tensor:
         return x_j
@@ -62,7 +64,8 @@ class SVDPooling(MessagePassing):
         super().__init__(**kwargs)
 
     def reset_parameters(self):
-        reset(self.nn)
+        # FIX: SVDPooling has no learnable parameters (no self.nn), so nothing to reset
+        pass
 
     def forward(self, x: Tensor, edge_index: Adj, weight: Tensor, size: Size = None) -> Tensor:
         out = self.propagate(edge_index, x=x, weight=weight, size=size[[1,0]])
@@ -72,7 +75,8 @@ class SVDPooling(MessagePassing):
         return torch.cat([weight.view(-1, 1) * x_j, x_j], dim=-1)
 
     def __repr__(self):
-        return '{}(nn={})'.format(self.__class__.__name__, self.nn)
+        # FIX: SVDPooling has no self.nn attribute
+        return '{}()'.format(self.__class__.__name__)
 
 
 

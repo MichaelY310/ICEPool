@@ -96,9 +96,9 @@ class GcnEncoderGraph(nn.Module):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def build_conv_layers(self, input_dim, hidden_dim, embedding_dim, num_layers, add_self,
                           normalize=False, dropout=0.0):
@@ -142,8 +142,10 @@ class GcnEncoderGraph(nn.Module):
     def apply_bn(self, x):
         ''' Batch normalization of 3D tensor x
         '''
-        bn_module = nn.BatchNorm1d(x.size()[1]).to(self.device)
-        return bn_module(x)
+        # FIX: Do not create a new BN module each forward pass - its parameters would never
+        # be trained and running stats would never accumulate. Use F.batch_norm with
+        # training=True so it always uses batch statistics (consistent with eigenpool/encoders.py fix).
+        return F.batch_norm(x, running_mean=None, running_var=None, training=True)
 
     def gcn_forward(self, x, adj, conv_first, conv_block, conv_last, embedding_mask=None):
 
@@ -319,9 +321,9 @@ class SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, **kwargs):
         if 'assign_x' in kwargs:
@@ -470,9 +472,9 @@ class DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, **kwargs):
         if 'assign_x' in kwargs:
@@ -692,9 +694,9 @@ class ICE_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, **kwargs):
         if 'assign_x' in kwargs:
@@ -754,9 +756,16 @@ class ICE_SoftPoolingGcnEncoder(GcnEncoderGraph):
             # [batch_size x num_nodes x next_lvl_num_nodes]
             self.assign_tensor = nn.Softmax(dim=-1)(self.assign_pred_modules[i](self.assign_tensor))
             assign_mask = self.construct_mask(self.assign_tensor.shape[-1], batch_num_nodes // self.pooling_size_real)
-            self.assign_tensor = self.assign_tensor * embedding_mask * assign_mask.transpose(-1, -2)
-            self.assign_prob = torch.nn.Softmax(2)(
-                self.assign_tensor * max_num_nodes) * embedding_mask * assign_mask.transpose(-1, -2)
+            # FIX: When num_pooling > 1 and i > 0, embedding_mask is None.
+            # Guard against None multiplication to avoid TypeError.
+            if embedding_mask is not None:
+                self.assign_tensor = self.assign_tensor * embedding_mask * assign_mask.transpose(-1, -2)
+                self.assign_prob = torch.nn.Softmax(2)(
+                    self.assign_tensor * max_num_nodes) * embedding_mask * assign_mask.transpose(-1, -2)
+            else:
+                self.assign_tensor = self.assign_tensor * assign_mask.transpose(-1, -2)
+                self.assign_prob = torch.nn.Softmax(2)(
+                    self.assign_tensor * max_num_nodes) * assign_mask.transpose(-1, -2)
 
             H = self.batch_connection_entropy(adj, self.assign_prob)
 
@@ -987,9 +996,9 @@ class ICE_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgefeat_list, **kwargs):
         if 'assign_x' in kwargs:
@@ -1033,7 +1042,8 @@ class ICE_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
             self.assign_prob = det_assign_matrix
             self.assign_tensor = self.assign_prob
-            assign_mask = self.construct_mask(self.assign_prob.shape[-1], batch_num_nodes_after_pool)
+            batch_num_nodes_after_det_pool = kwargs.get('batch_num_nodes_after_det_pool')
+            assign_mask = self.construct_mask(self.assign_prob.shape[-1], batch_num_nodes_after_det_pool)
 
             # Option 1: Calculate entropy during training
             # H = self.batch_connection_entropy(adj, self.assign_prob)
@@ -1189,9 +1199,9 @@ class SVD_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgepool_matrices_dic, **kwargs):
         if 'assign_x' in kwargs:
@@ -1384,9 +1394,9 @@ class ICE_SVD_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgefeat_list, det_edgepool_matrices_dic,
                 **kwargs):
@@ -1419,7 +1429,8 @@ class ICE_SVD_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
                               device=self.device)
             self.assign_tensor = det_assign_matrix
             self.assign_prob = det_assign_matrix
-            assign_mask = self.construct_mask(self.assign_prob.shape[-1], batch_num_nodes_after_pool)
+            batch_num_nodes_after_det_pool = kwargs.get('batch_num_nodes_after_det_pool')
+            assign_mask = self.construct_mask(self.assign_prob.shape[-1], batch_num_nodes_after_det_pool)
 
             coarsened_x = torch.matmul(torch.transpose(self.assign_tensor, 1, 2), embedding_tensor)
             x = pool(embedding_tensor, coarsened_x)

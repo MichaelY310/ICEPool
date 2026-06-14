@@ -95,9 +95,11 @@ class GcnEncoderGraph(nn.Module):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def build_conv_layers(self, input_dim, hidden_dim, embedding_dim, num_layers, add_self,
             normalize=False, dropout=0.0):
@@ -141,8 +143,13 @@ class GcnEncoderGraph(nn.Module):
     def apply_bn(self, x):
         ''' Batch normalization of 3D tensor x
         '''
-        bn_module = nn.BatchNorm1d(x.size()[1]).to(self.device)
-        return bn_module(x)
+        # x shape: [batch_size, num_nodes, feature_dim]
+        # BatchNorm1d expects [batch, channels, length], so transpose to [batch, feature_dim, num_nodes]
+        x = x.transpose(1, 2)
+        # FIX: F.batch_norm with running_mean=None requires training=True (no running stats available).
+        # This effectively computes per-batch normalization. For proper BN, use nn.BatchNorm1d module instead.
+        x = F.batch_norm(x, running_mean=None, running_var=None, training=True)
+        return x.transpose(1, 2)
 
     def gcn_forward(self, x, adj, conv_first, conv_block, conv_last, embedding_mask=None):
 
@@ -318,9 +325,11 @@ class SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, **kwargs):
         if 'assign_x' in kwargs:
@@ -471,9 +480,11 @@ class DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, **kwargs):
         if 'assign_x' in kwargs:
@@ -699,9 +710,11 @@ class ICE_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, **kwargs):
         if 'assign_x' in kwargs:
@@ -787,8 +800,13 @@ class ICE_SoftPoolingGcnEncoder(GcnEncoderGraph):
             # self.assign_tensor_masked = self.assign_tensor + (assign_mask.transpose(-1, -2)-1) * 1e10
             assign_mask_inf = assign_mask.transpose(1,2).repeat(1, self.assign_tensor.shape[1], 1)
             self.assign_tensor_masked = self.assign_tensor.masked_fill(assign_mask_inf == 0, -1e9)
-            self.assign_prob = torch.nn.Softmax(2)(self.assign_tensor_masked * 3) * embedding_mask
-            self.assign_tensor = torch.nn.Softmax(2)(self.assign_tensor_masked) * embedding_mask
+            # FIX: When num_pooling > 1 and i > 0, embedding_mask is None. Guard against None multiplication.
+            if embedding_mask is not None:
+                self.assign_prob = torch.nn.Softmax(2)(self.assign_tensor_masked * 3) * embedding_mask
+                self.assign_tensor = torch.nn.Softmax(2)(self.assign_tensor_masked) * embedding_mask
+            else:
+                self.assign_prob = torch.nn.Softmax(2)(self.assign_tensor_masked * 3)
+                self.assign_tensor = torch.nn.Softmax(2)(self.assign_tensor_masked)
 
 
 
@@ -1034,9 +1052,11 @@ class ICE_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgefeat_list, batch_num_nodes_after_det_pool, **kwargs):
         if 'assign_x' in kwargs:
@@ -1242,9 +1262,11 @@ class SVD_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgepool_matrices_dic, batch_num_nodes_after_det_pool, **kwargs):
         if 'assign_x' in kwargs:
@@ -1442,9 +1464,11 @@ class ICE_SVD_DET_SoftPoolingGcnEncoder(GcnEncoderGraph):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                # FIX: init.xavier_uniform is deprecated, use init.xavier_uniform_ (in-place version)
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, batch_num_nodes, det_assign_matrix, det_edgefeat_list, det_edgepool_matrices_dic, batch_num_nodes_after_det_pool, **kwargs):
         if 'assign_x' in kwargs:

@@ -40,7 +40,8 @@ def read_graphfile(datadir, dataname, max_nodes=None):
     try:
         with open(filename_node_attrs) as f:
             for line in f:
-                line = line.strip("\s\n")
+                # FIX: strip("\s\n") doesn't strip whitespace as intended; use strip() instead
+                line = line.strip()
                 attrs = [float(attr) for attr in re.split("[,\s]+", line) if not attr == '']
                 node_attrs.append(np.array(attrs))
     except IOError:

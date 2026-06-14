@@ -22,9 +22,11 @@ class GraphConv(nn.Module):
         self.normalize_embedding = normalize_embedding
         self.input_dim = input_dim
         self.output_dim = output_dim
-        self.weight = nn.Parameter(torch.FloatTensor(input_dim, output_dim)).to(device)
+        # FIX: nn.Parameter(...).to(device) returns a new tensor but doesn't modify self.weight in-place.
+        # Move tensor to device BEFORE wrapping in Parameter.
+        self.weight = nn.Parameter(torch.FloatTensor(input_dim, output_dim).to(device))
         if bias:
-            self.bias = nn.Parameter(torch.FloatTensor(output_dim)).to(device)
+            self.bias = nn.Parameter(torch.FloatTensor(output_dim).to(device))
         else:
             self.bias = None
 
@@ -82,9 +84,10 @@ class GcnEncoderGraph(nn.Module):
 
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print('num_layers: ', num_layers)
         print('pred_hidden_dims: ', pred_hidden_dims)
@@ -136,8 +139,14 @@ class GcnEncoderGraph(nn.Module):
     def apply_bn(self, x):
         ''' Batch normalization of 3D tensor x
         '''
-        bn_module = nn.BatchNorm1d(x.size()[1]).to(self.device)
-        return bn_module(x)
+        # x shape: [batch_size, num_nodes, feature_dim]
+        # BatchNorm1d expects [batch, channels, length], so transpose to [batch, feature_dim, num_nodes]
+        x = x.transpose(1, 2)
+        # FIX: F.batch_norm with running_mean=None requires training=True (no running stats available).
+        # This effectively computes per-batch normalization (like InstanceNorm over nodes).
+        # For proper BN with running stats, use nn.BatchNorm1d module instead.
+        x = F.batch_norm(x, running_mean=None, running_var=None, training=True)
+        return x.transpose(1, 2)
 
     def gcn_forward(self, x, adj, conv_first, conv_block, conv_last, embedding_mask=None):
 
@@ -227,7 +236,8 @@ class GcnEncoderGraph(nn.Module):
     def loss(self, pred, label, type='softmax'):
 
         if type == 'softmax':
-            return F.cross_entropy(pred, label, size_average=True)
+            # FIX: size_average is deprecated, use reduction='mean' (default) instead
+            return F.cross_entropy(pred, label)
         elif type == 'margin':
             batch_size = pred.size()[0]
             label_onehot = torch.zeros(batch_size, self.label_dim).long().to(self.device)
@@ -305,9 +315,10 @@ class EigenPoolEncoder(GcnEncoderGraph):
                                                          label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print("------------------------------------------------")
         print(
@@ -373,7 +384,8 @@ class EigenPoolEncoder(GcnEncoderGraph):
         return y_pred
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        # FIX: size_average is deprecated, use reduction='mean' (default) instead
+        return F.cross_entropy(pred, label)
 
 
 class EdgeFeatGATEncoder(GcnEncoderGraph):
@@ -446,11 +458,14 @@ class EdgeFeatGATEncoder(GcnEncoderGraph):
                         self.pred_hidden_dims,
                         label_dim, num_aggs=self.num_aggs)
                 else:
+                    # NOTE: Potential dimension mismatch if con_final=False — forward() always appends
+                    # initial max-pool output but this formula omits it. All experiments use con_final=True.
                     self.pred_model = self.build_pred_layers(
                         self.pred_input_dim * (len(self.pool_sizes)) + self.pred_input_dim * self.num_pool_final_matrix,
                         self.pred_hidden_dims,
                         label_dim, num_aggs=self.num_aggs)
             else:
+                # NOTE: Same potential dimension issue as above when con_final=False.
                 self.pred_model = self.build_pred_layers(self.pred_input_dim * self.num_pool_final_matrix,
                                                          self.pred_hidden_dims,
                                                          label_dim, num_aggs=self.num_aggs)
@@ -463,9 +478,10 @@ class EdgeFeatGATEncoder(GcnEncoderGraph):
                                                          label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
     def forward(self, x, adj, adj_pooled_list, edgefeat_list, edgefeat_mask_list, batch_num_nodes, batch_num_nodes_list,
                 pool_matrices_dic, **kwargs):
@@ -531,7 +547,8 @@ class EdgeFeatGATEncoder(GcnEncoderGraph):
         return x_tensor
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        # FIX: size_average is deprecated, use reduction='mean' (default) instead
+        return F.cross_entropy(pred, label)
 
 
 
@@ -599,9 +616,10 @@ class EdgeFeatSVDEncoder(GcnEncoderGraph):
                 self.pred_model = self.build_pred_layers(self.pred_input_dim, pred_hidden_dims, label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
         print("------------------------------------------------")
         print(
@@ -669,7 +687,8 @@ class EdgeFeatSVDEncoder(GcnEncoderGraph):
         return y_pred
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        # FIX: size_average is deprecated, use reduction='mean' (default) instead
+        return F.cross_entropy(pred, label)
 
 
 
@@ -778,11 +797,14 @@ class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
                         self.pred_hidden_dims,
                         label_dim, num_aggs=self.num_aggs)
                 else:
+                    # NOTE: Potential dimension mismatch if con_final=False — forward() always appends
+                    # initial max-pool output but this formula omits it. All experiments use con_final=True.
                     self.pred_model = self.build_pred_layers(
                         self.pred_input_dim * (len(self.pool_sizes)) + self.pred_input_dim * self.num_pool_final_matrix,
                         self.pred_hidden_dims,
                         label_dim, num_aggs=self.num_aggs)
             else:
+                # NOTE: Same potential dimension issue as above when con_final=False.
                 self.pred_model = self.build_pred_layers(self.pred_input_dim * self.num_pool_final_matrix,
                                                          self.pred_hidden_dims,
                                                          label_dim, num_aggs=self.num_aggs)
@@ -796,9 +818,10 @@ class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
                                                          label_dim, num_aggs=self.num_aggs)
         for m in self.modules():
             if isinstance(m, GraphConv):
-                m.weight.data = init.xavier_uniform(m.weight.data, gain=nn.init.calculate_gain('relu'))
+                m.weight.data = init.xavier_uniform_(m.weight.data, gain=nn.init.calculate_gain('relu'))
                 if m.bias is not None:
-                    m.bias.data = init.constant(m.bias.data, 0.0)
+                    # FIX: init.constant is deprecated, use init.constant_ (in-place version)
+                    m.bias.data = init.constant_(m.bias.data, 0.0)
 
 
 
@@ -873,7 +896,8 @@ class EdgeFeatGATSVDEncoder(GcnEncoderGraph):
         return x_tensor
 
     def loss(self, pred, label):
-        return F.cross_entropy(pred, label, size_average=True)
+        # FIX: size_average is deprecated, use reduction='mean' (default) instead
+        return F.cross_entropy(pred, label)
 
 
 

@@ -104,23 +104,25 @@ def getEdgePoolMatrices(adj, assignment_matrix):
         # print("num_singular_values_use", num_singular_values_use)
         for j in range(num_singular_values_use):
             # lil matrix raise error if you do something like lil_matrix[[0], 1] in which [0] has length only 1.
+            # FIX: Paper Eq.(12): u'_l = sqrt(sigma_l) * u_l, v'_l = sqrt(sigma_l) * v_l. Original code ignored singular values.
+            sqrt_sigma = np.sqrt(Lambda[j])
             if len(target_nodes_id) == 1:
                 edge_pooling_matrices[j][target_cluster_id][target_nodes_id[0], source_cluster_id] = V[:,
                                                                                                      j] * np.sign(
-                    V[0, j])
+                    V[0, j]) * sqrt_sigma
             else:
                 # print(edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id].shape)
                 # print((V[:, j].reshape(-1, 1) * np.sign(V[0, j])).shape)
                 edge_pooling_matrices[j][target_cluster_id][target_nodes_id, source_cluster_id] = V[:, j].reshape(
-                    -1, 1) * np.sign(V[0, j])
+                    -1, 1) * np.sign(V[0, j]) * sqrt_sigma
 
             if len(source_nodes_id) == 1:
                 edge_pooling_matrices[j][source_cluster_id][source_nodes_id[0], target_cluster_id] = U[:,
                                                                                                      j] * np.sign(
-                    U[0, j])
+                    U[0, j]) * sqrt_sigma
             else:
                 edge_pooling_matrices[j][source_cluster_id][source_nodes_id, target_cluster_id] = U[:, j].reshape(
-                    -1, 1) * np.sign(U[0, j])
+                    -1, 1) * np.sign(U[0, j]) * sqrt_sigma
 
     edge_pooling_matrices_summed = []
     for x in edge_pooling_matrices:
